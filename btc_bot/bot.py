@@ -148,7 +148,12 @@ class BTCBot:
             # Edge = Fair - Ask
             edge = fair_prob - best_ask
             
-            logger.info(f"🧐 {question[:40]}... | S=${S:.0f} K=${K:.0f} | Fair: {fair_prob:.1%} | Mkt: {best_ask:.1%} | Edge: {edge:+.1%}")
+            # Skip if no valid market data
+            if best_ask >= 1.0:
+                logger.debug(f"Skipping {question[:30]}... - No valid asks (price={best_ask})")
+                return
+            
+            logger.info(f"🧐 {question[:40]}... | S=${S:.0f} K=${K:.0f} | Fair: {fair_prob:.1%} | Mkt: {best_ask*100:.1f}% | Edge: {edge*100:+.1f}%")
             
             # 5. Execution Logic
             if edge > 0.05:

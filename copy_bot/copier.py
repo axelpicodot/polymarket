@@ -210,108 +210,161 @@ class CopyBot:
         # Be careful: "SELL" might be closing a position we don't have.
         # SAFE STRATEGY: Only Copy BUYS (Open Position).
         
-        # Determine if it's a BUY
+        # Determine trade type
         act_type = activity.get('type', '').upper()
         act_side = activity.get('side', '').upper()
         
-        is_buy = False
-        if act_type == 'BUY':
-            is_buy = True
-        elif act_type in ['TRADE', 'ORDER'] and act_side == 'BUY':
-            is_buy = True
+        is_buy = act_type == 'BUY' or (act_type in ['TRADE', 'ORDER'] and act_side == 'BUY')
+        is_sell = act_type == 'SELL' or (act_type in ['TRADE', 'ORDER'] and act_side == 'SELL')
             
         if is_buy:
-            logger.info(f"🚀 COPYING BUY: {side} on {activity.get('title')}")
+            await self._execute_buy(trader, activity, asset_id, side)
+        elif is_sell:
+            await self._execute_sell(trader, activity, asset_id, side)
+        else:
+            logger.debug(f"Ignoring activity type: {act_type}/{act_side}")
+
+    async def _execute_buy(self, trader, activity, asset_id, side):
+        """Execute a BUY copy trade."""
+        logger.info(f"🚀 COPYING BUY: {side} on {activity.get('title')}")
+        
+        try:
+            from py_clob_client.clob_types import OrderArgs, OrderType
+            from py_clob_client.order_builder.constants import BUY
             
-            # Construct Order
-            # We need the token ID. 'asset' field usually has it.
+            book = await self.fetch_book(asset_id)
+            if not book or not book['asks']:
+                logger.warning("No liquidity to copy trade.")
+                return
+                
+            best_ask = float(book['asks'][0]['price'])
             
-            # Use ExecutionClient logic
-            # WARNING: async_bot uses 'batch_execution.py'. We might want a simple 'execution_client.py' for single orders.
-            # I will use the execution_client instance passed in __init__.
+            # Dynamic Sizing
+            trade_size_usd = self.calculate_size(trader, activity)
+            if trade_size_usd <= 0:
+                logger.info("Skipping trade: Size too small.")
+                return
+
+            size_shares = trade_size_usd / best_ask
             
-            # This requires the ExecutionClient to have a 'execute_simple_order' or similar.
-            # The existing 'execute_arbitrage' is very specific to (YES+NO).
-            # We need a generic method.
-            
+            # Record Trade for Dashboard
             try:
-                # Quick & Dirty: Direct CLOB call via client
-                # Assuming self.execution.client is the ClobClient
-                from py_clob_client.clob_types import OrderArgs, OrderType
-                from py_clob_client.order_builder.constants import BUY
-                
-                # Check budget / Bankroll
-                # For now fix size 10 USD
-                
-                # Price? We should ideally use LIMIT at market price or slightly better.
-                # Or MARKET order (FOK with high slippage).
-                # To be safe: Fetch current book, get best ask, buy.
-                
-                book = await self.fetch_book(asset_id)
-                if not book or not book['asks']:
-                    logger.warning("No liquidity to copy trade.")
-                    return
-                    
-                best_ask = float(book['asks'][0]['price'])
-                
-                # Protect vs Trader Price
-                # If Trader bought at 0.50 and now it's 0.90, don't buy.
-                # But activity doesn't always have exact price easily.
-                # Let's just buy at current market price if reasonable.
-                
-                # Calculate Size (Shares) = USD / Price
-                
-                # Dynamic Sizing
-                trade_size_usd = self.calculate_size(trader, activity)
-                if trade_size_usd <= 0:
-                    logger.info("Skipping trade: Size too small (Dust/Noise).")
-                    return
-
-                size_shares = trade_size_usd / best_ask
-                
-                # Record Trade for Dashboard (Always, even before checking execution client)
-                try:
-                    is_dry_run = True # Default assumption
-                    if self.execution:
-                        is_dry_run = getattr(self.execution, 'dry_run', True)
-                    
-                    display_side = f"[DRY] {side}" if is_dry_run else side
-                    trade_record = {
-                        "timestamp": time.time(),
-                        "trader": trader['name'],
-                        "question": activity.get('title', 'Unknown'),
-                        "side": display_side,
-                        "price": best_ask,
-                        "size_usd": trade_size_usd,
-                        "tx": activity.get('transactionHash')
-                    }
-                    with open("copy_trades.jsonl", "a") as f:
-                        f.write(json.dumps(trade_record) + "\n")
-                    logger.info(f"📝 Trade recorded to copy_trades.jsonl")
-                except Exception as e:
-                    logger.error(f"Failed to save trade record: {e}")
-
-                # Execute (Only if client available)
-                if self.execution and hasattr(self.execution, 'client'):
-                    is_dry_run = getattr(self.execution, 'dry_run', True)
-                    
-                    # Check Dry Run
-                    if is_dry_run:
-                        logger.info(f"[DRY RUN] Would BUY {size_shares} shares of {side} @ {best_ask}")
-                        return
-                    
-                    args = OrderArgs(
-                        price=best_ask,
-                        size=size_shares,
-                        side=BUY,
-                        token_id=asset_id,
-                        order_type=OrderType.FOK # Or IOC
-                    )
-                    resp = self.execution.client.create_and_post_order(args)
-                    logger.info(f"Copy Trade Sent: {resp}")
-                    
+                is_dry_run = getattr(self.execution, 'dry_run', True) if self.execution else True
+                display_side = f"[DRY] {side}" if is_dry_run else side
+                trade_record = {
+                    "timestamp": time.time(),
+                    "trader": trader['name'],
+                    "question": activity.get('title', 'Unknown'),
+                    "side": display_side,
+                    "price": best_ask,
+                    "size_usd": trade_size_usd,
+                    "tx": activity.get('transactionHash')
+                }
+                with open("copy_trades.jsonl", "a") as f:
+                    f.write(json.dumps(trade_record) + "\n")
+                logger.info(f"📝 Trade recorded to copy_trades.jsonl")
             except Exception as e:
-                logger.error(f"Copy Execution Failed: {e}")
+                logger.error(f"Failed to save trade record: {e}")
+
+            # Track Position
+            if self.position_manager:
+                self.position_manager.open_position(
+                    token_id=asset_id,
+                    qty=size_shares,
+                    price=best_ask,
+                    cost_usd=trade_size_usd,
+                    trader=trader['name'],
+                    question=activity.get('title', 'Unknown')
+                )
+
+            # Execute (Only if client available)
+            if self.execution and hasattr(self.execution, 'client'):
+                is_dry_run = getattr(self.execution, 'dry_run', True)
+                
+                if is_dry_run:
+                    logger.info(f"[DRY RUN] Would BUY {size_shares:.2f} shares of {side} @ {best_ask}")
+                    return
+                
+                args = OrderArgs(
+                    price=best_ask,
+                    size=size_shares,
+                    side=BUY,
+                    token_id=asset_id,
+                    order_type=OrderType.FOK
+                )
+                resp = self.execution.client.create_and_post_order(args)
+                logger.info(f"Copy Trade Sent: {resp}")
+                
+        except Exception as e:
+            logger.error(f"Copy BUY Execution Failed: {e}")
+
+    async def _execute_sell(self, trader, activity, asset_id, side):
+        """Execute a SELL copy trade (close position)."""
+        logger.info(f"🔻 COPYING SELL: {side} on {activity.get('title')}")
+        
+        # Check if we have a position to sell
+        if not self.position_manager or not self.position_manager.has_position(asset_id):
+            logger.warning(f"Cannot sell: No position for {asset_id[:20]}...")
+            return
+        
+        try:
+            from py_clob_client.clob_types import OrderArgs, OrderType
+            from py_clob_client.order_builder.constants import SELL
+            
+            position = self.position_manager.get_position(asset_id)
+            our_qty = position["qty"]
+            
+            book = await self.fetch_book(asset_id)
+            if not book or not book['bids']:
+                logger.warning("No liquidity to sell.")
+                return
+                
+            best_bid = float(book['bids'][0]['price'])
+            
+            # Record Trade for Dashboard
+            try:
+                is_dry_run = getattr(self.execution, 'dry_run', True) if self.execution else True
+                display_side = f"[DRY] SELL {side}" if is_dry_run else f"SELL {side}"
+                trade_record = {
+                    "timestamp": time.time(),
+                    "trader": trader['name'],
+                    "question": activity.get('title', 'Unknown'),
+                    "side": display_side,
+                    "price": best_bid,
+                    "size_usd": our_qty * best_bid,
+                    "tx": activity.get('transactionHash')
+                }
+                with open("copy_trades.jsonl", "a") as f:
+                    f.write(json.dumps(trade_record) + "\n")
+                logger.info(f"📝 SELL Trade recorded")
+            except Exception as e:
+                logger.error(f"Failed to save trade record: {e}")
+
+            # Close Position (PNL tracking)
+            success, pnl = self.position_manager.close_position(asset_id, our_qty, best_bid)
+            if success:
+                logger.info(f"💰 Position closed. Realized PNL: ${pnl:+.2f}")
+
+            # Execute
+            if self.execution and hasattr(self.execution, 'client'):
+                is_dry_run = getattr(self.execution, 'dry_run', True)
+                
+                if is_dry_run:
+                    logger.info(f"[DRY RUN] Would SELL {our_qty:.2f} shares @ {best_bid}")
+                    return
+                
+                args = OrderArgs(
+                    price=best_bid,
+                    size=our_qty,
+                    side=SELL,
+                    token_id=asset_id,
+                    order_type=OrderType.FOK
+                )
+                resp = self.execution.client.create_and_post_order(args)
+                logger.info(f"SELL Trade Sent: {resp}")
+                
+        except Exception as e:
+            logger.error(f"Copy SELL Execution Failed: {e}")
 
     async def fetch_book(self, token_id):
         # Quick helper or reuse existing
