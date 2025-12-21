@@ -267,11 +267,7 @@ def copy_view():
 
     st.subheader("📜 Live Logs")
     render_log_tail(COPY_LOG_FILE)
-    else:
-        st.info("Leaderboard file not found. Start bot to fetch.")
 
-    st.subheader("📜 Live Logs")
-    render_log_tail(COPY_LOG_FILE)
 
 
 # --- Main Layout ---
