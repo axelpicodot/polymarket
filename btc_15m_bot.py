@@ -294,10 +294,12 @@ class BTC15MinBot:
             
             async with self.session.get(url) as resp:
                 if resp.status != 200:
+                    logger.warning(f"⚠️ Binance API Error: {resp.status}")
                     return None
                 candles = await resp.json()
             
             if len(candles) < LOOKBACK_CANDLES:
+                logger.warning(f"⚠️ Insufficient candles: {len(candles)}/{LOOKBACK_CANDLES}")
                 return None
             
             closes = [float(c[4]) for c in candles]
