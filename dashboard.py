@@ -344,8 +344,12 @@ def btc_15m_view():
         else:
             st.warning("🔴 Stopped")
             if st.button("▶️ Start Bot", key="start_15m"):
-                # Create log file if it doesn't exist
-                open(BTC_15M_LOG_FILE, 'a').close()
+                # Clean everything on fresh start
+                for f in [BTC_15M_STATS_FILE, BTC_15M_TRADES_FILE, BTC_15M_LOG_FILE]:
+                    if os.path.exists(f):
+                        os.remove(f)
+                # Create fresh log file
+                open(BTC_15M_LOG_FILE, 'w').close()
                 start_process(BTC_15M_SCRIPT, BTC_15M_PID_FILE, is_module=False)
                 st.rerun()
             
