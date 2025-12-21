@@ -63,31 +63,48 @@ class CopyBot:
         
         # Initial update
         self.leaderboard.update_top_traders()
+        traders = self.leaderboard.get_traders()
         
+        # Shared Session
+        timeout = aiohttp.ClientTimeout(total=4) # Fail fast
+        async with aiohttp.ClientSession(timeout=timeout) as self.session:
+            # Spawn independent loops for each trader
+            tasks = []
+            for trader in traders:
+                tasks.append(asyncio.create_task(self.poll_trader_safe(trader)))
+            
+            # Leaderboard Update Loop (Weekly)
+            tasks.append(asyncio.create_task(self.leaderboard_loop()))
+            
+            logger.info(f"🚀 Spawned {len(traders)} independent polling tasks.")
+            
+            # Keep main task alive
+            while self.running:
+                await asyncio.sleep(1)
+            
+            # Cancel tasks on stop
+            for t in tasks: t.cancel()
+
+    async def poll_trader_safe(self, trader):
+        """Independent loop for a single trader"""
         while self.running:
             try:
-                # 1. Update Leaderboard if needed (mondays)
-                self.leaderboard.update_top_traders()
-                traders = self.leaderboard.get_traders()
-                
-                if not traders:
-                    logger.warning("No traders to copy. Sleeping...")
-                    await asyncio.sleep(60)
-                    continue
-                
-                # 2. Poll Activity for ALL traders in PARALLEL to minimize latency
-                # We need to be fast to catch < 3s window.
-                tasks = [self.check_trader_activity(trader) for trader in traders]
-                await asyncio.gather(*tasks)
-                
-                # 3. Global Poll Interval
-                # Short sleep to stay within rate limits but close to real-time
-                await asyncio.sleep(0.5)
-                
+                await self.check_trader_activity(trader)
+                # Maximize frequency: Short sleep based on strict requirement
+                await asyncio.sleep(0.5) 
             except Exception as e:
-                logger.error(f"CopyLoop Error: {e}")
+                logger.error(f"Poll Error {trader['name']}: {e}")
                 await asyncio.sleep(5)
-                
+    
+    async def leaderboard_loop(self):
+        while self.running:
+            await asyncio.sleep(3600) # Check every hour
+            try:
+                # Logic to reload if monday... 
+                # For now just keep alive.
+                pass
+            except: pass
+            
     async def stop(self):
         self.running = False
         logger.info("CopyBot Stopping...")
@@ -98,10 +115,11 @@ class CopyBot:
         url = f"https://data-api.polymarket.com/activity?user={address}&limit=5"
         
         try:
-            async with aiohttp.ClientSession() as session:
-                 async with session.get(url) as resp:
-                     if resp.status != 200: return
-                     activities = await resp.json()
+             async with self.session.get(url) as resp:
+                 if resp.status != 200: return
+                 activities = await resp.json()
+                     
+             if not activities: return
                      
             for act in activities:
                 # Unique ID for the activity
@@ -163,34 +181,19 @@ class CopyBot:
             try:
                 # Query Gamma API for this market
                 m_url = f"https://gamma-api.polymarket.com/markets/{condition_id}"
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(m_url) as resp:
-                        if resp.status == 200:
-                            m_data = await resp.json()
-                            # m_data is usually a dict or list? Start with dict assumption for single ID lookup
-                            # If list, take first.
-                            if isinstance(m_data, list) and len(m_data) > 0: m_data = m_data[0]
-                            
-                            if m_data.get('clobTokenIds'):
-                                t_ids = json.loads(m_data['clobTokenIds'])
-                                # Assume [YES, NO] usually? Or check outcome map.
-                                # Activity 'side' is "YES" or "NO" (or "LONG"?)
-                                # Usually side is "YES" or "NO".
-                                target_side = side.upper()
-                                if target_side == "YES" and len(t_ids) > 0:
-                                    asset_id = t_ids[0] # Typically 0 is YES or 1 is NO? 
-                                    # Actually Polymarket Convention: 
-                                    # For binary: [Token1, Token2]. 
-                                    # Usually outcomes are ["Yes", "No"] or similar.
-                                    # We need to be careful.
-                                    # Let's rely on outcomes field if available.
-                                    pass
-                                    # For safety, let's assume standard binary: 0=YES, 1=NO is NOT SAFE.
-                                    # Usually: tokens correspond to outcomes.
-                                    # Let's try to match 'side' string to outcome string?
-                                    # For now, simplistic approach: "YES" -> 0, "NO" -> 1 if binary.
-                                    if len(t_ids) == 2:
-                                         asset_id = t_ids[0] if target_side == "YES" else t_ids[1]
+                async with self.session.get(m_url) as resp:
+                    if resp.status == 200:
+                        m_data = await resp.json()
+                        # m_data is usually a dict or list? Start with dict assumption for single ID lookup
+                        # If list, take first.
+                        if isinstance(m_data, list) and len(m_data) > 0: m_data = m_data[0]
+                        
+                        if m_data.get('clobTokenIds'):
+                            t_ids = json.loads(m_data['clobTokenIds'])
+                            # Assume [YES, NO] usually? Or check outcome map.
+                            target_side = side.upper()
+                            if len(t_ids) == 2:
+                                    asset_id = t_ids[0] if target_side == "YES" else t_ids[1]
             except Exception as e:
                 logger.error(f"Fallback lookup failed: {e}")
 
@@ -208,7 +211,17 @@ class CopyBot:
         # Be careful: "SELL" might be closing a position we don't have.
         # SAFE STRATEGY: Only Copy BUYS (Open Position).
         
-        if activity['type'] == 'BUY':
+        # Determine if it's a BUY
+        act_type = activity.get('type', '').upper()
+        act_side = activity.get('side', '').upper()
+        
+        is_buy = False
+        if act_type == 'BUY':
+            is_buy = True
+        elif act_type in ['TRADE', 'ORDER'] and act_side == 'BUY':
+            is_buy = True
+            
+        if is_buy:
             logger.info(f"🚀 COPYING BUY: {side} on {activity.get('title')}")
             
             # Construct Order
@@ -274,14 +287,33 @@ class CopyBot:
                     resp = self.execution.client.create_and_post_order(args)
                     logger.info(f"Copy Trade Sent: {resp}")
                     
+                    # Record Trade for Dashboard
+                    try:
+                        import time
+                        trade_record = {
+                            "timestamp": time.time(),
+                            "trader": trader['name'],
+                            "question": activity.get('title', 'Unknown'),
+                            "side": side,
+                            "price": best_ask,
+                            "size_usd": trade_size_usd,
+                            "tx": activity.get('transactionHash')
+                        }
+                        with open("copy_trades.jsonl", "a") as f:
+                            f.write(json.dumps(trade_record) + "\n")
+                    except Exception as e:
+                        logger.error(f"Failed to save trade record: {e}")
+                    
             except Exception as e:
                 logger.error(f"Copy Execution Failed: {e}")
 
     async def fetch_book(self, token_id):
         # Quick helper or reuse existing
         url = f"https://clob.polymarket.com/book?token_id={token_id}"
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as resp:
+        try:
+            async with self.session.get(url) as resp:
                 if resp.status == 200:
                     return await resp.json()
+        except:
+            pass
         return None

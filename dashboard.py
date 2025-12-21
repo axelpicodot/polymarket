@@ -238,6 +238,35 @@ def copy_view():
                     st.info("Leaderboard empty. Start bot to fetch.")
         except:
             st.error("Error reading leaderboard file.")
+
+    st.markdown("---")
+    st.subheader("📜 Recent Copy Trades")
+    COPY_TRADES_FILE = "copy_trades.jsonl"
+    if os.path.exists(COPY_TRADES_FILE):
+        try:
+            trades = []
+            with open(COPY_TRADES_FILE, 'r') as f:
+                for line in f:
+                    try:
+                        trades.append(json.loads(line))
+                    except: pass
+            
+            if trades:
+                df_trades = pd.DataFrame(trades)
+                df_trades['time'] = pd.to_datetime(df_trades['timestamp'], unit='s').dt.strftime('%H:%M:%S')
+                st.dataframe(
+                    df_trades[['time', 'trader', 'question', 'side', 'price', 'size_usd']].sort_values('time', ascending=False),
+                    width="stretch"
+                )
+            else:
+                st.info("No trades recorded yet.")
+        except Exception as e:
+            st.error(f"Error reading trades: {e}")
+    else:
+        st.info("No trades recorded yet.")
+
+    st.subheader("📜 Live Logs")
+    render_log_tail(COPY_LOG_FILE)
     else:
         st.info("Leaderboard file not found. Start bot to fetch.")
 
