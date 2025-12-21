@@ -428,6 +428,10 @@ def btc_15m_view():
     st.markdown("---")
     st.subheader("📜 Live Logs")
     try:
+        # Debug: show paths
+        abs_log_path = os.path.abspath(BTC_15M_LOG_FILE)
+        st.caption(f"📁 Looking for: {abs_log_path}")
+        
         if os.path.exists(BTC_15M_LOG_FILE):
             size = os.path.getsize(BTC_15M_LOG_FILE)
             if size > 0:
