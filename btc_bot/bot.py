@@ -99,13 +99,23 @@ class BTCBot:
         
         # 1. Parse Strike and Expiry
         try:
-            # Extract Dollar Amount
-            strike_match = re.search(r'\$([\d,]+)', question)
+            # Extract Dollar Amount - Handle both "$150,000" and "$150k" formats
+            strike_match = re.search(r'\$([\d,]+)(k|K)?', question)
             if not strike_match: return
-            strike_price = float(strike_match.group(1).replace(',', ''))
             
-            # Expiry
-            expiry_str = market['endDate']
+            strike_str = strike_match.group(1).replace(',', '')
+            strike_price = float(strike_str)
+            
+            # Handle 'k' suffix (e.g., $150k = $150,000)
+            if strike_match.group(2):
+                strike_price *= 1000
+            
+            # Expiry - with fallback
+            expiry_str = market.get('endDate')
+            if not expiry_str:
+                # Fallback: Try to parse from question or skip
+                logger.debug(f"Skipping {question[:30]}... - No endDate")
+                return
             expiry_dt = date_parser.parse(expiry_str).timestamp()
             
             # 2. Fair Value Calculation

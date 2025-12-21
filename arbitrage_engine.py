@@ -16,8 +16,8 @@ class ArbitrageEngine:
         opportunities = []
         
         # Limit processing to avoid rate limits or slow loops
-        # We can implement asyncio later for speed
-        for market in markets[:10]: 
+        # Scan more markets to find opportunities
+        for market in markets[:100]: 
             try:
                 token_ids = json.loads(market['clobTokenIds'])
                 token_yes = token_ids[0]
