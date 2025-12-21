@@ -1,0 +1,65 @@
+{
+  "traders": [
+    {
+      "address": "0xb744f56635b537e859152d14b022af5afe485210",
+      "name": "wasianiversonworldchamp2025",
+      "pnl": 2850463.2988742027,
+      "rank": "1"
+    },
+    {
+      "address": "0x16b29c50f2439faf627209b2ac0c7bbddaa8a881",
+      "name": "SeriouslySirius",
+      "pnl": 2771176.7281402266,
+      "rank": "2"
+    },
+    {
+      "address": "0xee50a31c3f5a7c77824b12a941a54388a2827ed6",
+      "name": "0xafEe",
+      "pnl": 1254596.7223447217,
+      "rank": "3"
+    },
+    {
+      "address": "0x14964aefa2cd7caff7878b3820a690a03c5aa429",
+      "name": "gmpm",
+      "pnl": 1175338.5866307535,
+      "rank": "4"
+    },
+    {
+      "address": "0x006cc834cc092684f1b56626e23bedb3835c16ea",
+      "name": "0x006cc834Cc092684F1B56626E23BEdB3835c16ea-1729683673397",
+      "pnl": 1023472.5436504557,
+      "rank": "5"
+    },
+    {
+      "address": "0xef54467264cbc7ae9659e6891d3be20f99afd1ee",
+      "name": "Cavs2",
+      "pnl": 826775.6566961277,
+      "rank": "6"
+    },
+    {
+      "address": "0xe90bec87d9ef430f27f9dcfe72c34b76967d5da2",
+      "name": "gmanas",
+      "pnl": 814307.4511477284,
+      "rank": "7"
+    },
+    {
+      "address": "0x204f72f35326db932158cba6adff0b9a1da95e14",
+      "name": "swisstony",
+      "pnl": 807572.7689309476,
+      "rank": "8"
+    },
+    {
+      "address": "0x869b00cfb22f9385445ad88f914d423d27e3c625",
+      "name": "ghostt4",
+      "pnl": 803559.2697394091,
+      "rank": "9"
+    },
+    {
+      "address": "0x43351dd7e8def5f29e5bd5954c8381c848a2fc2f",
+      "name": "potko",
+      "pnl": 679928.0614240626,
+      "rank": "10"
+    }
+  ],
+  "last_update": 1766347791.3351638
+}

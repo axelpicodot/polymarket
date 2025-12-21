@@ -73,7 +73,7 @@ class BTCBot:
 
     async def fetch_btc_markets(self):
         import aiohttp
-        url = "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=100" 
+        url = "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=500&tag_id=235" 
         
         async with aiohttp.ClientSession() as session:
              async with session.get(url) as resp:

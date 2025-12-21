@@ -117,9 +117,9 @@ class CopyBot:
                 # Check timestamp (Strict < 3s latency as requested)
                 ts = act.get('timestamp', 0)
                 latency = time.time() - ts
-                if latency > 3: 
+                if latency > 7: 
                     # Debug log to see what we are missing
-                    # logger.debug(f"Skipping old trade (Latency: {latency:.2f}s > 3s)")
+                    logger.debug(f"Skipping old trade (Latency: {latency:.2f}s > 3s)")
                     continue
                     
                 # We only want TRADES (Buy/Sell) not Redeem/Transfer
