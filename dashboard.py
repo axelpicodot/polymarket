@@ -346,6 +346,15 @@ def btc_15m_view():
             if st.button("▶️ Start Bot", key="start_15m"):
                 start_process(BTC_15M_SCRIPT, BTC_15M_PID_FILE, is_module=False)
                 st.rerun()
+            
+            # Reset button (only when stopped)
+            if st.button("🗑️ Reset Stats & Logs", key="reset_15m"):
+                # Clear all data files
+                for f in [BTC_15M_STATS_FILE, BTC_15M_TRADES_FILE, BTC_15M_LOG_FILE]:
+                    if os.path.exists(f):
+                        os.remove(f)
+                st.success("Stats, trades and logs cleared!")
+                st.rerun()
     
     with col2:
         st.subheader("📊 Performance Stats")
@@ -418,7 +427,10 @@ def btc_15m_view():
     
     st.markdown("---")
     st.subheader("📜 Live Logs")
-    render_log_tail(BTC_15M_LOG_FILE)
+    if os.path.exists(BTC_15M_LOG_FILE) and os.path.getsize(BTC_15M_LOG_FILE) > 0:
+        render_log_tail(BTC_15M_LOG_FILE)
+    else:
+        st.info("No logs yet. Start the bot to see activity.")
 
 
 
