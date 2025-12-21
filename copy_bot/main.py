@@ -41,7 +41,12 @@ async def main():
     
     # Init Copy Components
     leaderboard = LeaderboardManager()
-    bot = CopyBot(leaderboard, execution_client)
+    
+    # Position Manager for tracking open positions & PNL
+    from copy_bot.position_manager import PositionManager
+    position_manager = PositionManager(initial_bankroll=1000.0)
+    
+    bot = CopyBot(leaderboard, execution_client, position_manager=position_manager)
     
     # Start
     await bot.start()

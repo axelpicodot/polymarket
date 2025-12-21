@@ -220,6 +220,56 @@ def copy_view():
 
     st.markdown("---")
     
+    # Portfolio Stats
+    st.subheader("💰 Portfolio Stats")
+    STATS_FILE = "copy_stats.json"
+    POSITIONS_FILE = "positions.json"
+    
+    col_s1, col_s2, col_s3, col_s4 = st.columns(4)
+    
+    if os.path.exists(STATS_FILE):
+        try:
+            with open(STATS_FILE, 'r') as f:
+                stats = json.load(f)
+            col_s1.metric("Initial Bankroll", f"${stats.get('initial_bankroll', 1000):.0f}")
+            col_s2.metric("Total Invested", f"${stats.get('total_invested', 0):.2f}")
+            col_s3.metric("Realized PNL", f"${stats.get('realized_pnl', 0):+.2f}")
+            col_s4.metric("Total Trades", stats.get('total_trades', 0))
+        except:
+            col_s1.metric("Initial Bankroll", "$1,000")
+            col_s2.metric("Total Invested", "$0")
+            col_s3.metric("Realized PNL", "$0")
+            col_s4.metric("Total Trades", 0)
+    else:
+        col_s1.metric("Initial Bankroll", "$1,000")
+        col_s2.metric("Total Invested", "$0")
+        col_s3.metric("Realized PNL", "$0")
+        col_s4.metric("Total Trades", 0)
+
+    # Open Positions
+    st.subheader("📊 Open Positions")
+    if os.path.exists(POSITIONS_FILE):
+        try:
+            with open(POSITIONS_FILE, 'r') as f:
+                positions = json.load(f)
+            if positions:
+                pos_list = []
+                for token_id, pos in positions.items():
+                    pos_list.append({
+                        "Question": pos.get('question', 'Unknown')[:50],
+                        "Qty": f"{pos.get('qty', 0):.2f}",
+                        "Avg Price": f"${pos.get('avg_price', 0):.2f}",
+                        "Cost": f"${pos.get('cost_usd', 0):.2f}",
+                        "Trader": pos.get('trader', 'Unknown')
+                    })
+                st.dataframe(pd.DataFrame(pos_list), width="stretch")
+            else:
+                st.info("No open positions.")
+        except:
+            st.info("No open positions.")
+    else:
+        st.info("No open positions.")
+    
     # Leaderboard Display
     st.subheader("🏆 Current Leaderboard (Top 10)")
     if os.path.exists(LEADERBOARD_FILE):
