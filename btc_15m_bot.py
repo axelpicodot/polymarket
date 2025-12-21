@@ -193,8 +193,8 @@ class BTC15MinBot:
         async with aiohttp.ClientSession() as self.session:
             while self.running:
                 try:
-                    # Check for trade resolutions every 5 mins
-                    if time.time() - self.last_pnl_check > 300:
+                    # Check for trade resolutions every 1 min
+                    if time.time() - self.last_pnl_check > 60:
                         await self.check_pnl()
                         self.last_pnl_check = time.time()
 
@@ -458,7 +458,9 @@ class BTC15MinBot:
         try:
             # Switch to Coinbase Public API (No Geo-Blocking)
             # Response: [time, low, high, open, close, volume] (Newest First)
-            url = "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60"
+            # Add timestamp to avoid caching
+            ts = int(time.time())
+            url = f"https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&cb={ts}"
             
             async with self.session.get(url) as resp:
                 if resp.status != 200:
