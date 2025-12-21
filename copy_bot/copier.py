@@ -115,10 +115,18 @@ class CopyBot:
         
         try:
              async with self.session.get(url) as resp:
-                 if resp.status != 200: return
+             if resp.status != 200: return
                  activities = await resp.json()
                      
-             if not activities: return
+             # Always log that we scanned this trader
+             if activities:
+                 first_act = activities[0]
+                 ts = first_act.get('timestamp', 0)
+                 latency = time.time() - ts
+                 logger.info(f"🔎 Scanning {trader['name']}: Last Act {latency:.1f}s ago ({first_act.get('type')})")
+             else:
+                 logger.debug(f"🔎 Scanning {trader['name']}: No recent activity")
+                 return
                      
              for act in activities:
                 # Unique ID for the activity
@@ -131,13 +139,7 @@ class CopyBot:
                 
                 # Check timestamp (don't copy old trades if we just restarted)
                 ts = act.get('timestamp', 0)
-                # Check timestamp (Strict < 3s latency as requested)
-                ts = act.get('timestamp', 0)
                 latency = time.time() - ts
-                
-                # Log the FIRST activity found for this poll cycle to prove we are looking
-                if act == activities[0]:
-                     logger.info(f"🔎 Scanning {trader['name']}: Last Act {latency:.1f}s ago ({act.get('type')})")
 
                 if latency > 7: 
                     # Debug log to see what we are missing
