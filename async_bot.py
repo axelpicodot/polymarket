@@ -168,7 +168,7 @@ class AsyncArbitrageBot:
                             
                             # Heartbeat Log every 10s
                             if now - getattr(self, 'last_heartbeat', 0) > 10:
-                                logger.info(f"💓 WS Alive | Latency: {latency:.2f}s | Msgs processed: {self.msg_count}")
+                                logger.info(f"💓 WS Alive | Idle: {latency:.2f}s | Msgs processed: {self.msg_count}")
                                 self.last_heartbeat = now
                                 self.msg_count = 0
 
