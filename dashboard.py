@@ -355,6 +355,12 @@ def btc_15m_view():
                 with open(BTC_15M_STATS_FILE, 'r') as f:
                     stats = json.load(f)
                 
+                # Current market countdown
+                current_market = stats.get('current_market')
+                mins_left = stats.get('minutes_left', 0)
+                if current_market:
+                    st.info(f"⏱️ **{current_market}** — {mins_left:.1f} min left")
+                
                 c1, c2, c3, c4, c5 = st.columns(5)
                 c1.metric("Bankroll", f"${stats.get('current_bankroll', 1000):.2f}")
                 c2.metric("Total Bets", stats.get('total_bets', 0))

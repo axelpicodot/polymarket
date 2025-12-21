@@ -117,7 +117,9 @@ class BTC15MinBot:
         self.running = False
         self.bankroll = INITIAL_BANKROLL
         self.positions = []
-        self.historical_vol = []  # Track volatility for percentile filter
+        self.historical_vol = []
+        self.traded_markets = set()  # Track markets we've already bet on
+        self.current_market_info = {}  # For dashboard display
         
         self.stats = {
             "initial_bankroll": INITIAL_BANKROLL,
@@ -127,7 +129,9 @@ class BTC15MinBot:
             "losses": 0,
             "total_wagered": 0.0,
             "realized_pnl": 0.0,
-            "trades_skipped_vol": 0
+            "trades_skipped_vol": 0,
+            "current_market": None,
+            "minutes_left": 0
         }
         self._load_stats()
 
@@ -168,11 +172,15 @@ class BTC15MinBot:
         # 1. Find market
         market = await self.find_active_market()
         if not market:
+            self.stats["current_market"] = None
+            self.stats["minutes_left"] = 0
+            self._save_stats()
             return
         
         question = market.get('question', 'Unknown')
         condition_id = market.get('conditionId')
         end_time = market.get('endDate')
+        slug = market.get('slug', '')
         
         if not condition_id or not end_time:
             return
@@ -187,7 +195,17 @@ class BTC15MinBot:
         if minutes_left < MINUTES_BEFORE_CLOSE or minutes_left > 15:
             return
         
-        logger.info(f"📊 Market: {question[:50]}... | {market.get('minutes_left', 0):.1f} min left")
+        # Update stats for dashboard countdown
+        self.stats["current_market"] = question[:60]
+        self.stats["minutes_left"] = round(minutes_left, 1)
+        self._save_stats()
+        
+        # Check if we already bet on this market
+        if slug in self.traded_markets:
+            logger.info(f"⏳ Waiting: {question[:40]}... | {minutes_left:.1f} min left (already bet)")
+            return
+        
+        logger.info(f"📊 Market: {question[:50]}... | {minutes_left:.1f} min left")
         
         # 2. Get probability estimate
         analysis = await self.analyze_market()
@@ -226,8 +244,10 @@ class BTC15MinBot:
         # 6. Take the better edge (if above threshold)
         if edge_up > MIN_EDGE and edge_up >= edge_down:
             await self.place_bet(condition_id, question, token_up, "UP", price_up, edge_up, p_up)
+            self.traded_markets.add(slug)
         elif edge_down > MIN_EDGE and edge_down > edge_up:
             await self.place_bet(condition_id, question, token_down, "DOWN", price_down, edge_down, p_down)
+            self.traded_markets.add(slug)
         else:
             logger.info(f"   No edge > {MIN_EDGE:.0%}, skipping")
 

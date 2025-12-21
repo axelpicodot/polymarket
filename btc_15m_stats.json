@@ -1,10 +1,12 @@
 {
   "initial_bankroll": 1000.0,
-  "current_bankroll": 974.4096096970127,
-  "total_bets": 1,
+  "current_bankroll": 775.7431069240569,
+  "total_bets": 9,
   "wins": 0,
   "losses": 0,
-  "total_wagered": 25.590390302987267,
+  "total_wagered": 224.25689307594308,
   "realized_pnl": 0.0,
-  "trades_skipped_vol": 0
+  "trades_skipped_vol": 0,
+  "current_market": "Bitcoin Up or Down - December 21, 5:30PM-5:45PM ET",
+  "minutes_left": 2.6
 }
