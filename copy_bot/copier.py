@@ -269,10 +269,34 @@ class CopyBot:
 
                 size_shares = trade_size_usd / best_ask
                 
-                # Execute
+                # Record Trade for Dashboard (Always, even before checking execution client)
+                try:
+                    is_dry_run = True # Default assumption
+                    if self.execution:
+                        is_dry_run = getattr(self.execution, 'dry_run', True)
+                    
+                    display_side = f"[DRY] {side}" if is_dry_run else side
+                    trade_record = {
+                        "timestamp": time.time(),
+                        "trader": trader['name'],
+                        "question": activity.get('title', 'Unknown'),
+                        "side": display_side,
+                        "price": best_ask,
+                        "size_usd": trade_size_usd,
+                        "tx": activity.get('transactionHash')
+                    }
+                    with open("copy_trades.jsonl", "a") as f:
+                        f.write(json.dumps(trade_record) + "\n")
+                    logger.info(f"📝 Trade recorded to copy_trades.jsonl")
+                except Exception as e:
+                    logger.error(f"Failed to save trade record: {e}")
+
+                # Execute (Only if client available)
                 if self.execution and hasattr(self.execution, 'client'):
+                    is_dry_run = getattr(self.execution, 'dry_run', True)
+                    
                     # Check Dry Run
-                    if getattr(self.execution, 'dry_run', True):
+                    if is_dry_run:
                         logger.info(f"[DRY RUN] Would BUY {size_shares} shares of {side} @ {best_ask}")
                         return
                     
@@ -285,23 +309,6 @@ class CopyBot:
                     )
                     resp = self.execution.client.create_and_post_order(args)
                     logger.info(f"Copy Trade Sent: {resp}")
-                    
-                    # Record Trade for Dashboard
-                    try:
-                        import time
-                        trade_record = {
-                            "timestamp": time.time(),
-                            "trader": trader['name'],
-                            "question": activity.get('title', 'Unknown'),
-                            "side": side,
-                            "price": best_ask,
-                            "size_usd": trade_size_usd,
-                            "tx": activity.get('transactionHash')
-                        }
-                        with open("copy_trades.jsonl", "a") as f:
-                            f.write(json.dumps(trade_record) + "\n")
-                    except Exception as e:
-                        logger.error(f"Failed to save trade record: {e}")
                     
             except Exception as e:
                 logger.error(f"Copy Execution Failed: {e}")
