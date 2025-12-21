@@ -1,8 +1,13 @@
 """
-BTC 15-Minute Up/Down Trading Bot - Advanced Strategy
+BTC 15-Minute Up/Down Trading Bot - Probability-Calibrated Strategy
 
-Trades Polymarket's 15-minute BTC prediction markets.
-Strategy: Multi-indicator ensemble with RSI, MACD, momentum, and volume.
+Strategy: Multi-indicator ensemble with PROBABILITY OUTPUT (not just direction).
+Key insight: We don't predict direction, we predict if MARKET PRICE is WRONG.
+
+Fixes applied:
+1. Signal → Normalized score → Probability via logistic function
+2. Trade BOTH directions: If P(UP)=55% but market=62%, BUY DOWN
+3. Volatility filter to prevent overtrading in noise
 """
 
 import asyncio
@@ -10,6 +15,7 @@ import logging
 import json
 import os
 import time
+import math
 import numpy as np
 import aiohttp
 from datetime import datetime, timezone
@@ -34,95 +40,74 @@ CLOB_API = "https://clob.polymarket.com"
 BINANCE_API = "https://api.binance.com/api/v3"
 
 # Strategy Parameters
-LOOKBACK_CANDLES = 30    # Candles for indicator calculation
-MIN_AGREEMENT = 0.55     # Minimum signal agreement (55%)
-MIN_EDGE = 0.015         # Minimum edge (1.5%)
+LOOKBACK_CANDLES = 30
+MIN_EDGE = 0.03          # 3% minimum edge (with fees buffer)
 INITIAL_BANKROLL = 1000.0
-KELLY_FRACTION = 0.1     # Use 10% Kelly for sizing
-MAX_BET_PCT = 0.05       # Max 5% of bankroll per bet
+KELLY_FRACTION = 0.1
+MAX_BET_PCT = 0.05
 MIN_BET_USD = 5.0
 MINUTES_BEFORE_CLOSE = 2
+LOGISTIC_K = 3.0         # Steepness of probability curve
+VOL_FILTER_PERCENTILE = 75  # Skip if volatility > 75th percentile
 
-# Stats file
 STATS_FILE = "btc_15m_stats.json"
 TRADES_FILE = "btc_15m_trades.jsonl"
 
 
+def normalize_signal(value: float, thresholds: List[Tuple[float, float]]) -> float:
+    """
+    Normalize a signal value to [-1, +1] based on thresholds.
+    thresholds: [(value, score), ...] ordered from lowest to highest
+    """
+    for i, (thresh, score) in enumerate(thresholds):
+        if value <= thresh:
+            if i == 0:
+                return score
+            prev_thresh, prev_score = thresholds[i - 1]
+            # Linear interpolation
+            ratio = (value - prev_thresh) / (thresh - prev_thresh)
+            return prev_score + ratio * (score - prev_score)
+    return thresholds[-1][1]
+
+
+def logistic(x: float, k: float = LOGISTIC_K) -> float:
+    """Convert score to probability using logistic function."""
+    return 1 / (1 + math.exp(-k * x))
+
+
 def calculate_rsi(closes: List[float], period: int = 14) -> float:
-    """Calculate RSI indicator."""
     if len(closes) < period + 1:
         return 50.0
-    
     deltas = np.diff(closes)
     gains = np.where(deltas > 0, deltas, 0)
     losses = np.where(deltas < 0, -deltas, 0)
-    
     avg_gain = np.mean(gains[-period:])
     avg_loss = np.mean(losses[-period:])
-    
     if avg_loss == 0:
         return 100.0
-    
     rs = avg_gain / avg_loss
-    rsi = 100 - (100 / (1 + rs))
-    return rsi
+    return 100 - (100 / (1 + rs))
 
 
-def calculate_macd(closes: List[float]) -> Tuple[float, float, float]:
-    """Calculate MACD, Signal, and Histogram."""
+def calculate_macd(closes: List[float]) -> float:
+    """Returns MACD histogram normalized."""
     if len(closes) < 26:
-        return 0, 0, 0
-    
-    closes = np.array(closes)
-    
-    # EMA 12 and 26
-    ema12 = np.mean(closes[-12:])  # Simplified EMA
+        return 0
+    ema12 = np.mean(closes[-12:])
     ema26 = np.mean(closes[-26:])
-    
-    macd_line = ema12 - ema26
-    signal_line = np.mean(closes[-9:]) - np.mean(closes[-26:-17])  # Approximation
-    histogram = macd_line - signal_line
-    
-    return macd_line, signal_line, histogram
-
-
-def calculate_bollinger_position(closes: List[float], period: int = 20) -> float:
-    """
-    Calculate where price is within Bollinger Bands.
-    Returns: -1 (below lower) to +1 (above upper), 0 is middle.
-    """
-    if len(closes) < period:
-        return 0.0
-    
-    recent = closes[-period:]
-    sma = np.mean(recent)
-    std = np.std(recent)
-    
-    if std == 0:
-        return 0.0
-    
-    current = closes[-1]
-    upper = sma + 2 * std
-    lower = sma - 2 * std
-    
-    if current >= upper:
-        return 1.0
-    elif current <= lower:
-        return -1.0
-    else:
-        return (current - sma) / (2 * std)
+    macd = ema12 - ema26
+    signal = np.mean(closes[-9:]) - np.mean(closes[-26:-17])
+    return macd - signal
 
 
 class BTC15MinBot:
     """
-    Advanced 15-minute BTC up/down trading bot.
+    Probability-calibrated 15-min BTC trading bot.
     
-    Strategy: Ensemble of indicators with weighted voting.
-    - Momentum (25%): Price direction over last 5 minutes
-    - RSI (25%): Oversold/overbought detection
-    - MACD (20%): Trend strength and direction
-    - Bollinger (15%): Mean reversion signals
-    - Volume (15%): Confirmation via volume surge
+    Key difference from naive approach:
+    - Outputs P(UP) as a probability [0, 1]
+    - Compares to BOTH UP and DOWN market prices
+    - Takes the trade with highest positive edge
     """
 
     def __init__(self, clob_client=None, dry_run=True):
@@ -130,12 +115,10 @@ class BTC15MinBot:
         self.dry_run = dry_run
         self.session = None
         self.running = False
-        
-        # Portfolio
         self.bankroll = INITIAL_BANKROLL
         self.positions = []
+        self.historical_vol = []  # Track volatility for percentile filter
         
-        # Stats
         self.stats = {
             "initial_bankroll": INITIAL_BANKROLL,
             "current_bankroll": INITIAL_BANKROLL,
@@ -144,24 +127,20 @@ class BTC15MinBot:
             "losses": 0,
             "total_wagered": 0.0,
             "realized_pnl": 0.0,
-            "best_streak": 0,
-            "current_streak": 0
+            "trades_skipped_vol": 0
         }
         self._load_stats()
 
     def _load_stats(self):
-        """Load stats from disk."""
         if os.path.exists(STATS_FILE):
             try:
                 with open(STATS_FILE, 'r') as f:
                     self.stats.update(json.load(f))
                 self.bankroll = self.stats["current_bankroll"]
-                logger.info(f"Loaded stats: Bankroll ${self.bankroll:.2f}, PNL ${self.stats['realized_pnl']:+.2f}")
             except:
                 pass
 
     def _save_stats(self):
-        """Save stats to disk."""
         self.stats["current_bankroll"] = self.bankroll
         try:
             with open(STATS_FILE, 'w') as f:
@@ -170,9 +149,8 @@ class BTC15MinBot:
             pass
 
     async def start(self):
-        """Main loop."""
         self.running = True
-        logger.info(f"🚀 BTC 15-Min Bot Started | Bankroll: ${self.bankroll:.2f}")
+        logger.info(f"🚀 BTC 15-Min Bot v2 (Probability-Calibrated) | Bankroll: ${self.bankroll:.2f}")
         
         async with aiohttp.ClientSession() as self.session:
             while self.running:
@@ -180,18 +158,14 @@ class BTC15MinBot:
                     await self.trading_cycle()
                 except Exception as e:
                     logger.error(f"Cycle error: {e}")
-                
                 await asyncio.sleep(30)
 
     async def stop(self):
         self.running = False
         self._save_stats()
-        logger.info("BTC 15-Min Bot Stopped")
 
     async def trading_cycle(self):
-        """One trading cycle."""
-        
-        # 1. Find active market
+        # 1. Find market
         market = await self.find_active_market()
         if not market:
             return
@@ -203,7 +177,6 @@ class BTC15MinBot:
         if not condition_id or not end_time:
             return
         
-        # Check timing
         try:
             end_dt = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
             now = datetime.now(timezone.utc)
@@ -216,24 +189,24 @@ class BTC15MinBot:
         
         logger.info(f"📊 Market: {question[:50]}... | {minutes_left:.1f} min left")
         
-        # 2. Get multi-signal analysis
+        # 2. Get probability estimate
         analysis = await self.analyze_market()
         if not analysis:
             return
         
-        signal = analysis["signal"]
-        confidence = analysis["confidence"]
-        agreement = analysis["agreement"]
+        p_up = analysis["p_up"]
+        p_down = 1 - p_up
+        volatility = analysis["volatility"]
         
-        logger.info(f"📈 Signal: {signal} | Confidence: {confidence:.1%} | Agreement: {agreement:.0%}")
-        logger.info(f"   Indicators: {analysis['details']}")
+        logger.info(f"📈 Model: P(UP)={p_up:.1%} P(DOWN)={p_down:.1%} | Vol={volatility:.2%}")
         
-        # 3. Check agreement threshold
-        if agreement < MIN_AGREEMENT:
-            logger.info(f"   Insufficient agreement ({agreement:.0%} < {MIN_AGREEMENT:.0%})")
+        # 3. Volatility filter
+        if self.should_skip_volatility(volatility):
+            logger.info(f"   ⚠️ Skipping: High volatility ({volatility:.2%} > {VOL_FILTER_PERCENTILE}th percentile)")
+            self.stats["trades_skipped_vol"] += 1
             return
         
-        # 4. Get prices
+        # 4. Get market prices
         token_ids = json.loads(market.get('clobTokenIds', '[]'))
         if len(token_ids) != 2:
             return
@@ -245,48 +218,27 @@ class BTC15MinBot:
         
         price_up, price_down = prices
         
-        # 5. Calculate edge
-        if signal == "UP":
-            market_price = price_up
-            bet_token = token_up
-        else:
-            market_price = price_down
-            bet_token = token_down
+        # 5. Calculate edge for BOTH sides
+        edge_up = p_up - price_up      # Edge if we buy UP
+        edge_down = p_down - price_down  # Edge if we buy DOWN
         
-        edge = confidence - market_price
-        logger.info(f"   Fair: {confidence:.1%} | Market: {market_price:.1%} | Edge: {edge:+.1%}")
+        logger.info(f"   Market: UP={price_up:.1%} DOWN={price_down:.1%}")
+        logger.info(f"   Edge: UP={edge_up:+.1%} DOWN={edge_down:+.1%}")
         
-        # 6. Execute if edge sufficient
-        if edge > MIN_EDGE:
-            # Kelly sizing
-            kelly_size = (edge / (1 - market_price)) * self.bankroll * KELLY_FRACTION
-            bet_size = min(kelly_size, self.bankroll * MAX_BET_PCT)
-            bet_size = max(bet_size, MIN_BET_USD)
-            
-            if bet_size > self.bankroll:
-                logger.warning("Insufficient bankroll")
-                return
-            
-            await self.place_bet(
-                condition_id=condition_id,
-                question=question,
-                token_id=bet_token,
-                side=signal,
-                price=market_price,
-                size_usd=bet_size,
-                edge=edge,
-                confidence=confidence
-            )
+        # 6. Take the better edge (if above threshold)
+        if edge_up > MIN_EDGE and edge_up >= edge_down:
+            await self.place_bet(condition_id, question, token_up, "UP", price_up, edge_up, p_up)
+        elif edge_down > MIN_EDGE and edge_down > edge_up:
+            await self.place_bet(condition_id, question, token_down, "DOWN", price_down, edge_down, p_down)
         else:
-            logger.info(f"   Edge too small ({edge:.1%} < {MIN_EDGE:.1%})")
+            logger.info(f"   No edge > {MIN_EDGE:.0%}, skipping")
 
     async def analyze_market(self) -> Optional[Dict]:
         """
-        Multi-indicator analysis.
-        Returns signal, confidence, agreement score, and details.
+        Probability-calibrated market analysis.
+        Returns P(UP), normalized score, and volatility.
         """
         try:
-            # Fetch candles
             url = f"{BINANCE_API}/klines?symbol=BTCUSDT&interval=1m&limit={LOOKBACK_CANDLES}"
             
             async with self.session.get(url) as resp:
@@ -300,211 +252,145 @@ class BTC15MinBot:
             closes = [float(c[4]) for c in candles]
             volumes = [float(c[5]) for c in candles]
             
-            # Calculate indicators
-            signals = {}
-            weights = {"momentum": 0.25, "rsi": 0.25, "macd": 0.20, "bollinger": 0.15, "volume": 0.15}
+            # Calculate normalized signals [-1, +1]
+            scores = {}
             
-            # 1. Momentum (5-min)
-            momentum_pct = (closes[-1] - closes[-5]) / closes[-5]
-            if momentum_pct > 0.001:
-                signals["momentum"] = ("UP", min(0.5 + momentum_pct * 20, 0.8))
-            elif momentum_pct < -0.001:
-                signals["momentum"] = ("DOWN", min(0.5 + abs(momentum_pct) * 20, 0.8))
-            else:
-                signals["momentum"] = ("NEUTRAL", 0.5)
+            # 1. Momentum (5-min % change)
+            momentum = (closes[-1] - closes[-5]) / closes[-5] * 100  # in %
+            scores["momentum"] = normalize_signal(momentum, [
+                (-0.5, -1.0), (-0.2, -0.5), (-0.05, 0), (0.05, 0), (0.2, 0.5), (0.5, 1.0)
+            ])
             
             # 2. RSI
             rsi = calculate_rsi(closes)
-            if rsi < 30:
-                signals["rsi"] = ("UP", 0.7)  # Oversold → expect bounce
-            elif rsi > 70:
-                signals["rsi"] = ("DOWN", 0.7)  # Overbought → expect drop
-            elif rsi < 45:
-                signals["rsi"] = ("UP", 0.55)
-            elif rsi > 55:
-                signals["rsi"] = ("DOWN", 0.55)
-            else:
-                signals["rsi"] = ("NEUTRAL", 0.5)
+            scores["rsi"] = normalize_signal(rsi, [
+                (25, 1.0), (40, 0.5), (50, 0), (60, -0.5), (75, -1.0)
+            ])
             
-            # 3. MACD
-            macd, signal_line, histogram = calculate_macd(closes)
-            if histogram > 0 and macd > 0:
-                signals["macd"] = ("UP", 0.65)
-            elif histogram < 0 and macd < 0:
-                signals["macd"] = ("DOWN", 0.65)
-            elif histogram > 0:
-                signals["macd"] = ("UP", 0.55)
-            elif histogram < 0:
-                signals["macd"] = ("DOWN", 0.55)
-            else:
-                signals["macd"] = ("NEUTRAL", 0.5)
+            # 3. MACD histogram
+            macd_hist = calculate_macd(closes)
+            avg_price = np.mean(closes)
+            macd_norm = macd_hist / avg_price * 1000  # Normalize to price
+            scores["macd"] = normalize_signal(macd_norm, [
+                (-2, -1.0), (-0.5, -0.5), (0, 0), (0.5, 0.5), (2, 1.0)
+            ])
             
-            # 4. Bollinger Position
-            bb_pos = calculate_bollinger_position(closes)
-            if bb_pos < -0.8:
-                signals["bollinger"] = ("UP", 0.65)  # Below lower band → bounce
-            elif bb_pos > 0.8:
-                signals["bollinger"] = ("DOWN", 0.65)  # Above upper band → drop
-            elif bb_pos < -0.3:
-                signals["bollinger"] = ("UP", 0.55)
-            elif bb_pos > 0.3:
-                signals["bollinger"] = ("DOWN", 0.55)
-            else:
-                signals["bollinger"] = ("NEUTRAL", 0.5)
-            
-            # 5. Volume (confirmation)
+            # 4. Volume surge (confirmation modifier)
             avg_vol = np.mean(volumes[-20:])
             recent_vol = np.mean(volumes[-3:])
             vol_ratio = recent_vol / avg_vol if avg_vol > 0 else 1
+            vol_boost = min(max(vol_ratio - 1, 0) * 0.5, 0.3)  # Max +30% boost
             
-            # High volume reinforces the dominant signal
-            if vol_ratio > 1.5:
-                signals["volume"] = ("CONFIRM", 0.7)
-            elif vol_ratio > 1.2:
-                signals["volume"] = ("CONFIRM", 0.6)
-            else:
-                signals["volume"] = ("NEUTRAL", 0.5)
+            # 5. Volatility (for filter)
+            returns = np.diff(closes) / closes[:-1]
+            volatility = np.std(returns[-10:])
+            self.historical_vol.append(volatility)
+            if len(self.historical_vol) > 100:
+                self.historical_vol = self.historical_vol[-100:]
             
-            # Aggregate signals
-            up_score = 0.0
-            down_score = 0.0
+            # Aggregate score with weights
+            weights = {"momentum": 0.30, "rsi": 0.30, "macd": 0.25}
             
-            for indicator, (direction, conf) in signals.items():
-                if indicator == "volume":
-                    continue  # Volume is a modifier
-                weight = weights[indicator]
-                if direction == "UP":
-                    up_score += weight * conf
-                elif direction == "DOWN":
-                    down_score += weight * conf
+            total_score = sum(scores[k] * weights[k] for k in weights)
             
-            # Apply volume modifier
-            vol_signal = signals.get("volume", ("NEUTRAL", 0.5))
-            if vol_signal[0] == "CONFIRM" and vol_signal[1] > 0.5:
-                if up_score > down_score:
-                    up_score *= vol_signal[1] / 0.5
-                else:
-                    down_score *= vol_signal[1] / 0.5
+            # Apply volume boost (enhances existing direction)
+            if total_score != 0:
+                total_score *= (1 + vol_boost * np.sign(total_score))
             
-            # Determine final signal
-            total = up_score + down_score
-            if total == 0:
-                return None
+            # Clamp to [-1, 1]
+            total_score = max(-1, min(1, total_score))
             
-            if up_score > down_score:
-                final_signal = "UP"
-                confidence = up_score / (up_score + down_score * 0.5)
-                agreement = up_score / total
-            else:
-                final_signal = "DOWN"
-                confidence = down_score / (down_score + up_score * 0.5)
-                agreement = down_score / total
+            # Convert to probability via logistic
+            p_up = logistic(total_score)
             
-            # Cap confidence
-            confidence = min(confidence, 0.80)
-            
-            details = {k: v[0] for k, v in signals.items()}
+            logger.debug(f"   Scores: {scores} → Total: {total_score:.2f} → P(UP): {p_up:.1%}")
             
             return {
-                "signal": final_signal,
-                "confidence": confidence,
-                "agreement": agreement,
-                "details": details,
-                "rsi": rsi,
-                "macd_hist": histogram,
-                "bb_pos": bb_pos,
-                "momentum": momentum_pct * 100
+                "p_up": p_up,
+                "score": total_score,
+                "volatility": volatility,
+                "scores": scores
             }
             
         except Exception as e:
             logger.error(f"Analysis error: {e}")
             return None
 
+    def should_skip_volatility(self, current_vol: float) -> bool:
+        """Skip trade if volatility is above historical percentile."""
+        if len(self.historical_vol) < 20:
+            return False  # Not enough data
+        threshold = np.percentile(self.historical_vol, VOL_FILTER_PERCENTILE)
+        return current_vol > threshold
+
     async def find_active_market(self):
-        """Find current active 15-min BTC market."""
         try:
-            now = int(time.time())
-            window_start = (now // 900) * 900
+            url = f"{GAMMA_API}/markets?active=true&closed=false&limit=100"
+            async with self.session.get(url) as resp:
+                if resp.status != 200:
+                    return None
+                markets = await resp.json()
             
-            # Try current and next window
-            for offset in [0, 900]:
-                ts = window_start + offset
-                url = f"{GAMMA_API}/markets?active=true&closed=false&limit=100"
-                
-                async with self.session.get(url) as resp:
-                    if resp.status != 200:
-                        continue
-                    markets = await resp.json()
-                
-                for m in markets:
-                    q = m.get('question', '').lower()
-                    if 'bitcoin' in q and 'up or down' in q:
-                        end_time = m.get('endDate')
-                        if end_time:
-                            try:
-                                end_dt = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
-                                now_dt = datetime.now(timezone.utc)
-                                mins = (end_dt - now_dt).total_seconds() / 60
-                                if 0 < mins < 20:
-                                    return m
-                            except:
-                                continue
-            
+            for m in markets:
+                q = m.get('question', '').lower()
+                if 'bitcoin' in q and 'up or down' in q:
+                    end_time = m.get('endDate')
+                    if end_time:
+                        try:
+                            end_dt = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
+                            mins = (end_dt - datetime.now(timezone.utc)).total_seconds() / 60
+                            if 0 < mins < 20:
+                                return m
+                        except:
+                            continue
             return None
-            
-        except Exception as e:
-            logger.error(f"Market search error: {e}")
+        except:
             return None
 
     async def get_token_prices(self, token_up, token_down):
-        """Get current prices."""
         try:
             async with self.session.get(f"{CLOB_API}/book?token_id={token_up}") as resp:
-                if resp.status != 200:
-                    return None
-                book_up = await resp.json()
-            
+                book_up = await resp.json() if resp.status == 200 else {}
             async with self.session.get(f"{CLOB_API}/book?token_id={token_down}") as resp:
-                if resp.status != 200:
-                    return None
-                book_down = await resp.json()
+                book_down = await resp.json() if resp.status == 200 else {}
             
             price_up = float(book_up['asks'][0]['price']) if book_up.get('asks') else 0.5
             price_down = float(book_down['asks'][0]['price']) if book_down.get('asks') else 0.5
-            
             return price_up, price_down
         except:
             return None
 
-    async def place_bet(self, condition_id, question, token_id, side, price, size_usd, edge, confidence):
-        """Place bet and update bankroll."""
-        shares = size_usd / price
+    async def place_bet(self, condition_id, question, token_id, side, price, edge, our_prob):
+        kelly_size = (edge / (1 - price)) * self.bankroll * KELLY_FRACTION
+        bet_size = min(kelly_size, self.bankroll * MAX_BET_PCT)
+        bet_size = max(bet_size, MIN_BET_USD)
         
-        logger.info(f"🎲 BETTING {side}: ${size_usd:.2f} @ {price:.2f} (Edge: {edge:+.1%})")
+        if bet_size > self.bankroll:
+            return
         
-        # Update bankroll
-        self.bankroll -= size_usd
+        shares = bet_size / price
         
-        # Record
+        logger.info(f"🎲 BET {side}: ${bet_size:.2f} @ {price:.2f} | Edge: {edge:+.1%} | Our P: {our_prob:.1%}")
+        
+        self.bankroll -= bet_size
+        
         record = {
             "timestamp": time.time(),
             "condition_id": condition_id,
             "question": question[:60],
             "side": side,
-            "token_id": token_id,
             "price": price,
             "shares": shares,
-            "size_usd": size_usd,
+            "size_usd": bet_size,
             "edge": edge,
-            "confidence": confidence,
+            "our_probability": our_prob,
             "status": "pending"
         }
         
         self.positions.append(record)
         self.stats["total_bets"] += 1
-        self.stats["total_wagered"] += size_usd
+        self.stats["total_wagered"] += bet_size
         
-        # Log to file
         try:
             with open(TRADES_FILE, "a") as f:
                 f.write(json.dumps(record) + "\n")
@@ -521,61 +407,30 @@ class BTC15MinBot:
             try:
                 from py_clob_client.clob_types import OrderArgs, OrderType
                 from py_clob_client.order_builder.constants import BUY
-                
-                args = OrderArgs(
-                    price=price,
-                    size=shares,
-                    side=BUY,
-                    token_id=token_id,
-                    order_type=OrderType.FOK
-                )
-                resp = self.clob_client.create_and_post_order(args)
-                logger.info(f"Order placed: {resp}")
+                args = OrderArgs(price=price, size=shares, side=BUY, token_id=token_id, order_type=OrderType.FOK)
+                self.clob_client.create_and_post_order(args)
             except Exception as e:
                 logger.error(f"Order failed: {e}")
 
-    def record_result(self, won: bool, payout: float):
-        """Record trade result."""
-        if won:
-            self.stats["wins"] += 1
-            self.stats["current_streak"] += 1
-            self.stats["best_streak"] = max(self.stats["best_streak"], self.stats["current_streak"])
-        else:
-            self.stats["losses"] += 1
-            self.stats["current_streak"] = 0
-        
-        self.bankroll += payout
-        self.stats["realized_pnl"] = self.bankroll - self.stats["initial_bankroll"]
-        self._save_stats()
-
     def get_stats(self) -> Dict:
-        """Get current stats for dashboard."""
-        win_rate = self.stats["wins"] / max(self.stats["total_bets"], 1)
-        return {
-            **self.stats,
-            "win_rate": win_rate,
-            "pending_bets": len([p for p in self.positions if p.get("status") == "pending"])
-        }
+        return {**self.stats, "win_rate": self.stats["wins"] / max(self.stats["total_bets"], 1)}
 
 
 async def main():
-    """Run the bot."""
     from py_clob_client.client import ClobClient
     
     host = "https://clob.polymarket.com"
     key = os.getenv("PK") or os.getenv("PRIVATE_KEY")
-    chain_id = 137
     dry_run = os.getenv("DRY_RUN", "true").lower() == "true"
     
     clob_client = None
     if key:
         try:
-            clob_client = ClobClient(host, key=key, chain_id=chain_id)
+            clob_client = ClobClient(host, key=key, chain_id=137)
         except:
             pass
     
     bot = BTC15MinBot(clob_client=clob_client, dry_run=dry_run)
-    
     try:
         await bot.start()
     except KeyboardInterrupt:
@@ -584,3 +439,6 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+import asyncio
+import logging
