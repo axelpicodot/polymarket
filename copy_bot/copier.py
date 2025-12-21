@@ -42,7 +42,7 @@ class CopyBot:
         # 4. Apply to My Bankroll
         my_size = fraction * self.my_bankroll
         
-        logger.info(f"⚖️ Sizing: Trader bet ${trader_bet_usd:.2f} (~{fraction:.2%} of ${est_trader_bankroll/1M:.1f}M) -> My Size: ${my_size:.2f}")
+        logger.info(f"⚖️ Sizing: Trader bet ${trader_bet_usd:.2f} (~{fraction:.2%} of ${est_trader_bankroll/1_000_000:.1f}M) -> My Size: ${my_size:.2f}")
         
         # 5. Apply Caps
         if my_size < self.min_trade_size:
