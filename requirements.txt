@@ -1,0 +1,10 @@
+requests
+py-clob-client
+python-dotenv
+web3
+streamlit
+plotly
+pandas
+websockets
+aiohttp
+
