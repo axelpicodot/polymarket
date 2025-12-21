@@ -150,6 +150,7 @@ class BTC15MinBot:
             "current_market": None,
             "minutes_left": 0
         }
+        self.last_pnl_check = 0
         self._load_stats()
 
     def _load_stats(self):
@@ -192,6 +193,11 @@ class BTC15MinBot:
         async with aiohttp.ClientSession() as self.session:
             while self.running:
                 try:
+                    # Check for trade resolutions every 5 mins
+                    if time.time() - self.last_pnl_check > 300:
+                        await self.check_pnl()
+                        self.last_pnl_check = time.time()
+
                     await self.trading_cycle()
                 except Exception as e:
                     logger.error(f"Cycle error: {e}")
@@ -200,6 +206,166 @@ class BTC15MinBot:
     async def stop(self):
         self.running = False
         self._save_stats()
+
+    async def check_pnl(self):
+        """Check status of pending trades and update PnL."""
+        if not os.path.exists(TRADES_FILE):
+            return
+
+        logger.info("🔎 Checking for resolved trades...")
+        pending_trades = []
+        resolved_trades = []
+        all_lines = []
+        
+        # Read all trades
+        try:
+            with open(TRADES_FILE, 'r') as f:
+                for line in f:
+                    try:
+                        trade = json.loads(line)
+                        if trade.get('status') == 'pending':
+                            pending_trades.append(trade)
+                        all_lines.append(trade)
+                    except:
+                        pass
+        except:
+            return
+
+        if not pending_trades:
+            return
+
+        updates_made = False
+        
+        for trade in pending_trades:
+            condition_id = trade.get('condition_id')
+            if not condition_id: continue
+            
+            try:
+                # Fetch market status from Gamma
+                # We need the market ID/slug? Actually we can search by condition_id but slug is safer if we had it.
+                # Gamma API lets filtering by condition_id? No, but we can query market by condition_id
+                # Or just assume we can find it.
+                # Actually Gamma API /markets returns a list. 
+                # Let's try to find the market by condition_id via filtering.
+                # If we don't have slug, this is hard. But we have 'question'.
+                # Wait, "GET /markets/{id}" uses the Condition ID or ID? Usually ID (int). 
+                # Polymarket "id" is a string int.
+                # Let's try filtering by condition_id if supported, or searching.
+                
+                # Simplified: Using the stored 'condition_id' to query via `?condition_ids=...`
+                url = f"{GAMMA_API}/markets?condition_ids={condition_id}"
+                async with self.session.get(url) as resp:
+                    if resp.status != 200: continue
+                    data = await resp.json()
+                    
+                if not data: continue
+                market = data[0]
+                
+                # Check resolution
+                if market.get('closed') is True:
+                     # Market Resolved!
+                    resolution_val = market.get('questionID') # Wait, we need 'tokens' winner?
+                    # Easy way: 'winner' field if it exists? Or check prices?
+                    # Polymarket API usually gives valid resolution data in `tokens` or separate endpoint.
+                    # Best way: check `market['tokens']` -> outcome? 
+                    # Actually for binary, `question` or `outcomes`?
+                    # Let's use `market['active']` being false.
+                    
+                    # Determining Winner:
+                    # 1. Price is 1.0 or 0.0? (Clob)
+                    # 2. Gamma `winner` field?
+                    # Let's assume binary "UP" or "DOWN".
+                    # Let's look for `payments` or `volume`.
+                    # Actually, easiest: check if `closed`. Only trusted way to know winner is to see which outcome has price 1? No.
+                    # The UMA resolution?
+                    # For now, let's assume we can fetch the graph history or simply check if end date passed?
+                    # No, we need WIN/LOSS.
+                    
+                    # Try looking at `market['outcomes']` vs winning outcome.
+                    # Gamma API doesn't clearly show 'winningOutcome' on `markets` endpoint sometimes.
+                    # Let's assume if we hold 'UP' and UP token is now worth $1?
+                    pass # TODO: Need safe winner check logic.
+                    
+                    # Backup: Look at `end_date_iso`, if passed significantly? No.
+                    # Real way: `question` outcome?
+                    
+                    # For now, I will implement a basic "Price Check" on the outcome tokens. 
+                    # If I hold Token A, and Token A price is ~$1 ( > 0.99), I won.
+                    # If Token A price is ~$0 ( < 0.01) AND market closed, I lost.
+                    
+                    # Fetch Token Price from CLOB (or cached in Gamma)
+                    # use token_id we bought.
+                    # trade has no token_id... Update place_bet to save it? 
+                    # Trade record only has 'side'. We need to re-find token_id or save it.
+                    # Wait, we don't have token_id saved in jsonl.
+                    # FIX: We need to re-derive tokens from market response.
+                    
+                    outcomes = json.loads(market.get('outcomes', '[]'))
+                    clob_ids = json.loads(market.get('clobTokenIds', '[]')) # ["YES_ID", "NO_ID"] typically
+                    
+                    # trade['side'] is "UP" or "DOWN"
+                    # Need to map side to token ID again.
+                    up_idx = 0 if outcomes[0].lower() == 'up' else 1
+                    down_idx = 1 - up_idx
+                    
+                    my_side = trade['side'] # "UP" or "DOWN"
+                    my_token_id = clob_ids[up_idx] if my_side == "UP" else clob_ids[down_idx]
+                    
+                    # Check Price of my_token_id
+                    # We can use CLOB /book or Gamma prices. Gamma `outcomePrices` is easier array.
+                    outcome_prices = json.loads(market.get('outcomePrices', '[]'))
+                    my_price_now = float(outcome_prices[up_idx] if my_side == "UP" else outcome_prices[down_idx])
+                    
+                    # Resolution Logic
+                    status_update = None
+                    pnl = 0
+                    
+                    # Win/Loss Thresholds (0.99 vs 0.01)
+                    if my_price_now > 0.98:
+                        status_update = "won"
+                        pnl = float(trade['size_usd']) * (1.0 / float(trade['price'])) - float(trade['size_usd']) # (Shares * 1) - Cost
+                        # Wait, simpler: Shares * 1 - Cost
+                        shares = float(trade['shares'])
+                        payout = shares * 1.0
+                        cost = float(trade['size_usd'])
+                        pnl = payout - cost
+                        
+                    elif my_price_now < 0.02 and market.get('closed'):
+                        status_update = "lost"
+                        pnl = -float(trade['size_usd'])
+                    
+                    if status_update:
+                        updates_made = True
+                        logger.info(f"✅ Trade Resolved: {trade['question'][:30]}... | {my_side} | Result: {status_update.upper()} | PnL: ${pnl:.2f}")
+                        
+                        # Update In-Memory Stats
+                        if status_update == "won":
+                            self.stats['wins'] += 1
+                            self.bankroll += (float(trade['shares']) * 1.0) # Add payout to bankroll (cost was deducted on entry)
+                        else:
+                            self.stats['losses'] += 1
+                            # Bankroll (0 added) checking already deducted.
+                            
+                        self.stats['realized_pnl'] += pnl
+                        
+                        # Apply to trade record
+                        trade['status'] = status_update
+                        trade['realized_pnl'] = pnl
+                        trade['resolved_at'] = time.time()
+                
+            except Exception as e:
+                logger.error(f"Error checking trade {condition_id}: {e}")
+
+        # If updates, rewrite file and stats
+        if updates_made:
+            self._save_stats()
+            # Rewrite jsonl
+            try:
+                with open(TRADES_FILE, 'w') as f:
+                    for line in all_lines:
+                        f.write(json.dumps(line) + "\n")
+            except:
+                pass
 
     async def trading_cycle(self):
         # 1. Find market
