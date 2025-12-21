@@ -10,7 +10,7 @@ class MarketFetcher:
     def __init__(self):
         self.session = requests.Session()
 
-    def fetch_active_markets(self, limit=50):
+    def fetch_active_markets(self, limit=1000):
         """
         Fetches active markets sorted by volume to ensure liquidity.
         """
@@ -18,7 +18,7 @@ class MarketFetcher:
             "active": "true",
             "closed": "false",
             "order": "volume:desc",
-            "limit": limit,
+            "limit": limit or 1000,
             # We principally want 2-outcome markets for simple Yes/No arbitrage
             # But the API might not filter by outcome count directly? 
             # We'll filter in the processing step.

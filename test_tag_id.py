@@ -1,4 +1,5 @@
 import requests
+import json
 
 def test_tag_id():
     url = "https://gamma-api.polymarket.com/markets"
@@ -16,8 +17,8 @@ def test_tag_id():
         print(f"Count: {len(data)}")
         
         # Check titles
-        sample = [m['question'] for m in data[:5]]
-        print(f"Sample: {sample}")
+        sample = [m['question'] for m in data[:20]]
+        print(f"Sample: {json.dumps(sample, indent=2)}")
     except Exception as e:
         print(f"Error: {e}")
 

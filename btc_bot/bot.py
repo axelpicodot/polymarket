@@ -83,10 +83,10 @@ class BTCBot:
         for m in all_markets:
             q = m.get('question', '')
             # Filter for Bitcoin questions with clear directional implication
-            # EXCLUDE 'reach' (One Touch) as we model European (Price at Expiry)
-            # Only trade 'Above' or '>' or 'Price'
+            # Filter for Bitcoin questions with price implication
+            # We allow 'reach', 'dip', 'hit' (One Touch) as our European model provides a conservative lower-bound valuation.
             if 'Bitcoin' in q:
-                 if ('Above' in q or '>' in q):
+                 if any(k in q.lower() for k in ['above', '>', 'reach', 'dip', 'hit', 'touch']):
                      btc_markets.append(m)
                  else:
                      pass

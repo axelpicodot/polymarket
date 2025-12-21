@@ -117,9 +117,14 @@ class CopyBot:
                 # Check timestamp (Strict < 3s latency as requested)
                 ts = act.get('timestamp', 0)
                 latency = time.time() - ts
+                
+                # Log the FIRST activity found for this poll cycle to prove we are looking
+                if act == activities[0]:
+                     logger.info(f"🔎 Scanning {trader['name']}: Last Act {latency:.1f}s ago ({act.get('type')})")
+
                 if latency > 7: 
                     # Debug log to see what we are missing
-                    logger.debug(f"Skipping old trade (Latency: {latency:.2f}s > 3s)")
+                    # logger.debug(f"Skipping old trade (Latency: {latency:.2f}s > 3s)")
                     continue
                     
                 # We only want TRADES (Buy/Sell) not Redeem/Transfer
