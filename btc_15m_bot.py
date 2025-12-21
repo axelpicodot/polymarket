@@ -24,17 +24,10 @@ from typing import Tuple, Optional, Dict, List
 
 load_dotenv()
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler("btc_15m.log"),
-        logging.StreamHandler()
-    ]
-)
-logger = logging.getLogger("BTC15mBot")
 
 # Config
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 GAMMA_API = "https://gamma-api.polymarket.com"
 CLOB_API = "https://clob.polymarket.com"
 BINANCE_API = "https://api.binance.com/api/v3"
@@ -50,8 +43,32 @@ MINUTES_BEFORE_CLOSE = 2
 LOGISTIC_K = 3.0         # Steepness of probability curve
 VOL_FILTER_PERCENTILE = 75  # Skip if volatility > 75th percentile
 
-STATS_FILE = "btc_15m_stats.json"
-TRADES_FILE = "btc_15m_trades.jsonl"
+STATS_FILE = os.path.join(BASE_DIR, "btc_15m_stats.json")
+TRADES_FILE = os.path.join(BASE_DIR, "btc_15m_trades.jsonl")
+LOG_FILE = os.path.join(BASE_DIR, "btc_15m.log")
+
+# Setup Logging with auto-flush
+file_handler = logging.FileHandler(LOG_FILE, mode='a')
+console_handler = logging.StreamHandler()
+formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+file_handler.setFormatter(formatter)
+console_handler.setFormatter(formatter)
+
+# Force flush on every log
+class FlushFileHandler(logging.FileHandler):
+    def emit(self, record):
+        super().emit(record)
+        self.flush()
+
+# Use FlushHandler instead
+file_handler = FlushFileHandler(LOG_FILE, mode='a')
+file_handler.setFormatter(formatter)
+
+logging.basicConfig(
+    level=logging.INFO,
+    handlers=[file_handler, console_handler]
+)
+logger = logging.getLogger("BTC15mBot")
 
 
 def normalize_signal(value: float, thresholds: List[Tuple[float, float]]) -> float:
@@ -136,6 +153,7 @@ class BTC15MinBot:
         self._load_stats()
 
     def _load_stats(self):
+        # Load Stats
         if os.path.exists(STATS_FILE):
             try:
                 with open(STATS_FILE, 'r') as f:
@@ -143,6 +161,21 @@ class BTC15MinBot:
                 self.bankroll = self.stats["current_bankroll"]
             except:
                 pass
+        
+        # Load Trade History (to prevent duplicate bets)
+        if os.path.exists(TRADES_FILE):
+            try:
+                with open(TRADES_FILE, 'r') as f:
+                    for line in f:
+                        try:
+                            trade = json.loads(line)
+                            if "condition_id" in trade:
+                                self.traded_markets.add(trade["condition_id"])
+                        except:
+                            pass
+                logger.info(f"Loaded {len(self.traded_markets)} past trades from history.")
+            except Exception as e:
+                logger.error(f"Error loading trade history: {e}")
 
     def _save_stats(self):
         self.stats["current_bankroll"] = self.bankroll
@@ -200,8 +233,9 @@ class BTC15MinBot:
         self.stats["minutes_left"] = round(minutes_left, 1)
         self._save_stats()
         
+        
         # Check if we already bet on this market
-        if slug in self.traded_markets:
+        if condition_id in self.traded_markets:
             logger.info(f"⏳ Waiting: {question[:40]}... | {minutes_left:.1f} min left (already bet)")
             return
         
@@ -242,12 +276,11 @@ class BTC15MinBot:
         logger.info(f"   Edge: UP={edge_up:+.1%} DOWN={edge_down:+.1%}")
         
         # 6. Take the better edge (if above threshold)
+        # 6. Take the better edge (if above threshold)
         if edge_up > MIN_EDGE and edge_up >= edge_down:
             await self.place_bet(condition_id, question, token_up, "UP", price_up, edge_up, p_up)
-            self.traded_markets.add(slug)
         elif edge_down > MIN_EDGE and edge_down > edge_up:
             await self.place_bet(condition_id, question, token_down, "DOWN", price_down, edge_down, p_down)
-            self.traded_markets.add(slug)
         else:
             logger.info(f"   No edge > {MIN_EDGE:.0%}, skipping")
 
@@ -450,6 +483,7 @@ class BTC15MinBot:
             pass
         
         self._save_stats()
+        self.traded_markets.add(condition_id)
         
         if self.dry_run:
             logger.info(f"[DRY RUN] Would buy {shares:.2f} shares of {side} @ {price:.2f}")

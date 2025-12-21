@@ -10,26 +10,34 @@ import json
 st.set_page_config(page_title="Polymarket HFT ⚡", layout="wide")
 
 # --- Globals ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def get_path(filename):
+    return os.path.join(BASE_DIR, filename)
+
 ARB_BOT_SCRIPT = "async_bot.py"
-ARB_LOG_FILE = "bot.log"
-ARB_PID_FILE = "bot.pid"
-ARB_OPPS_FILE = "opportunities.jsonl"
+ARB_LOG_FILE = get_path("bot.log")
+ARB_PID_FILE = get_path("bot.pid")
+ARB_OPPS_FILE = get_path("opportunities.jsonl")
 
 BTC_BOT_SCRIPT = "btc_bot.bot" # Module style execution
-BTC_LOG_FILE = "btc_bot.log"
-BTC_PID_FILE = "btc_bot.pid"
+BTC_LOG_FILE = get_path("btc_bot.log")
+BTC_PID_FILE = get_path("btc_bot.pid")
 
 COPY_BOT_SCRIPT = "copy_bot.main"
-COPY_LOG_FILE = "copy_bot.log"
-COPY_PID_FILE = "copy_bot.pid"
-LEADERBOARD_FILE = "leaderboard.json"
+COPY_LOG_FILE = get_path("copy_bot.log")
+COPY_PID_FILE = get_path("copy_bot.pid")
+LEADERBOARD_FILE = get_path("leaderboard.json")
+COPY_TRADES_FILE = get_path("copy_trades.jsonl")
+COPY_STATS_FILE = get_path("copy_stats.json")
+COPY_POSITIONS_FILE = get_path("positions.json")
 
 # BTC 15-Min Bot
-BTC_15M_SCRIPT = "btc_15m_bot"
-BTC_15M_LOG_FILE = "btc_15m.log"
-BTC_15M_PID_FILE = "btc_15m.pid"
-BTC_15M_STATS_FILE = "btc_15m_stats.json"
-BTC_15M_TRADES_FILE = "btc_15m_trades.jsonl"
+BTC_15M_SCRIPT = "btc_15m_bot.py" # Changed to script for consistency if not module
+BTC_15M_LOG_FILE = get_path("btc_15m.log")
+BTC_15M_PID_FILE = get_path("btc_15m.pid")
+BTC_15M_STATS_FILE = get_path("btc_15m_stats.json")
+BTC_15M_TRADES_FILE = get_path("btc_15m_trades.jsonl")
 
 # --- Helper Functions ---
 
@@ -50,19 +58,22 @@ def start_process(script_name, pid_file, is_module=False):
 
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONPATH"] = BASE_DIR # Ensure imports work relative to base
     python_executable = sys.executable
     
     cmd = [python_executable]
     if is_module:
         cmd.extend(["-m", script_name])
     else:
-        cmd.append(script_name)
+        # If script_name is just a filename, make it absolute
+        script_path = os.path.join(BASE_DIR, script_name) if not os.path.isabs(script_name) and not is_module else script_name
+        cmd.append(script_path)
         
     process = subprocess.Popen(
         cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        cwd=os.getcwd(),
+        cwd=BASE_DIR, # Force CWD to base dir
         env=env
     )
     
@@ -130,7 +141,7 @@ def arbitrage_view():
     
     # KPIs
     st.subheader("📊 Statistics")
-    kpi_file = "kpi.json"
+    kpi_file = get_path("kpi.json")
     if os.path.exists(kpi_file):
         try:
             with open(kpi_file, 'r') as f:
@@ -175,10 +186,12 @@ def btc_view():
     st.markdown("---")
     
     # BTC Stats
+    # BTC Stats
     st.subheader("📊 Trade History")
     trades = []
-    if os.path.exists("btc_trades.jsonl"):
-        with open("btc_trades.jsonl", "r") as f:
+    btc_trades_file = get_path("btc_trades.jsonl")
+    if os.path.exists(btc_trades_file):
+        with open(btc_trades_file, "r") as f:
             for line in f:
                 try: trades.append(json.loads(line))
                 except: continue
@@ -229,14 +242,12 @@ def copy_view():
     
     # Portfolio Stats
     st.subheader("💰 Portfolio Stats")
-    STATS_FILE = "copy_stats.json"
-    POSITIONS_FILE = "positions.json"
     
     col_s1, col_s2, col_s3, col_s4 = st.columns(4)
     
-    if os.path.exists(STATS_FILE):
+    if os.path.exists(COPY_STATS_FILE):
         try:
-            with open(STATS_FILE, 'r') as f:
+            with open(COPY_STATS_FILE, 'r') as f:
                 stats = json.load(f)
             col_s1.metric("Initial Bankroll", f"${stats.get('initial_bankroll', 1000):.0f}")
             col_s2.metric("Total Invested", f"${stats.get('total_invested', 0):.2f}")
@@ -255,9 +266,9 @@ def copy_view():
 
     # Open Positions
     st.subheader("📊 Open Positions")
-    if os.path.exists(POSITIONS_FILE):
+    if os.path.exists(COPY_POSITIONS_FILE):
         try:
-            with open(POSITIONS_FILE, 'r') as f:
+            with open(COPY_POSITIONS_FILE, 'r') as f:
                 positions = json.load(f)
             if positions:
                 pos_list = []
@@ -298,7 +309,6 @@ def copy_view():
 
     st.markdown("---")
     st.subheader("📜 Recent Copy Trades")
-    COPY_TRADES_FILE = "copy_trades.jsonl"
     if os.path.exists(COPY_TRADES_FILE):
         try:
             trades = []
@@ -345,12 +355,17 @@ def btc_15m_view():
             st.warning("🔴 Stopped")
             if st.button("▶️ Start Bot", key="start_15m"):
                 # Clean everything on fresh start
-                for f in [BTC_15M_STATS_FILE, BTC_15M_TRADES_FILE, BTC_15M_LOG_FILE]:
-                    if os.path.exists(f):
-                        os.remove(f)
+                for f_path in [BTC_15M_STATS_FILE, BTC_15M_TRADES_FILE, BTC_15M_LOG_FILE]:
+                    if os.path.exists(f_path):
+                        try: os.remove(f_path)
+                        except: pass
+                
                 # Create fresh log file
-                open(BTC_15M_LOG_FILE, 'w').close()
+                with open(BTC_15M_LOG_FILE, 'w') as f:
+                    f.write(f"--- Started at {time.ctime()} ---\n")
+                    
                 start_process(BTC_15M_SCRIPT, BTC_15M_PID_FILE, is_module=False)
+                time.sleep(1) # Wait for startup
                 st.rerun()
     
     with col2:
