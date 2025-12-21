@@ -83,11 +83,11 @@ class AsyncArbitrageBot:
         self.position_manager = PositionManager(user_addr, dry_run=self.dry_run)
 
     async def fetch_active_markets(self):
-        logger.info("Fetching top 50 active markets...")
+        logger.info("Fetching top 500 active markets...")
         async with aiohttp.ClientSession() as session:
             try:
-                # Use a larger limit for HFT
-                async with session.get("https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume:desc&limit=50") as resp:
+                # Scan 500 markets for more arbitrage opportunities
+                async with session.get("https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume:desc&limit=500") as resp:
                     resp.raise_for_status()
                     data = await resp.json()
             except Exception as e:
