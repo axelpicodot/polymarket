@@ -133,6 +133,8 @@ class AsyncArbitrageBot:
                     
                     # Connection State
                     self.ws_last_msg_time = time.time()
+                    self.last_heartbeat = time.time()
+                    self.msg_count = 0
                     self.ignored_msg_counters = {} # token_id -> count
 
                     async for message in ws:
@@ -160,6 +162,16 @@ class AsyncArbitrageBot:
 
                         try:
                             data = json.loads(message)
+                            
+                            # Count messages for heartbeat
+                            self.msg_count = getattr(self, 'msg_count', 0) + 1
+                            
+                            # Heartbeat Log every 10s
+                            if now - getattr(self, 'last_heartbeat', 0) > 10:
+                                logger.info(f"💓 WS Alive | Latency: {latency:.2f}s | Msgs processed: {self.msg_count}")
+                                self.last_heartbeat = now
+                                self.msg_count = 0
+
                             if isinstance(data, list):
                                 for update in data: await self.process_update(update)
                             elif isinstance(data, dict):
