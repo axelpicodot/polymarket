@@ -3,6 +3,7 @@ import re
 import time
 import logging
 import aiohttp
+import json
 from datetime import datetime
 from dateutil import parser as date_parser
 
@@ -82,12 +83,13 @@ class BTCBot:
         for m in all_markets:
             q = m.get('question', '')
             # Filter for Bitcoin questions with clear directional implication
+            # EXCLUDE 'reach' (One Touch) as we model European (Price at Expiry)
+            # Only trade 'Above' or '>' or 'Price'
             if 'Bitcoin' in q:
-                 if ('Above' in q or '>' in q or 'reach' in q):
+                 if ('Above' in q or '>' in q):
                      btc_markets.append(m)
                  else:
-                     # Log what we skipped
-                     pass # logger.debug(f"Skipped BTC market: {q}")
+                     pass
         
         logger.info(f"Fetched {len(all_markets)} markets. Found {len(btc_markets)} matching BTC filter.")
         return btc_markets
@@ -175,11 +177,24 @@ class BTCBot:
         if price <= 0: return
         qty = size_cash / price
         
-        logger.info(f"🚀 EXEC: BUY YES {question} | Edge: {edge:.1%} | Price: {price} | Size: ${size_cash} ({qty:.1f} shares)")
+        log_msg = f"🚀 EXEC: BUY YES {question} | Edge: {edge:.1%} | Price: {price} | Size: ${size_cash} ({qty:.1f} shares)"
+        logger.info(log_msg)
         
+        # Save Stat
+        stat = {
+            "timestamp": time.time(),
+            "question": question,
+            "side": "YES",
+            "price": price,
+            "size": size_cash,
+            "fair_prob": fair_prob,
+            "edge": edge
+        }
+        with open("btc_trades.jsonl", "a") as f:
+            f.write(json.dumps(stat) + "\n")
+
         # Place LIMIT IOC Order
         # TODO: self.clob.create_order(...)
-        # For now, just Log
 
 
 if __name__ == "__main__":

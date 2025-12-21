@@ -161,6 +161,26 @@ def btc_view():
         st.metric("Model", "Neutral Drift")
 
     st.markdown("---")
+    
+    # BTC Stats
+    st.subheader("📊 Trade History")
+    trades = []
+    if os.path.exists("btc_trades.jsonl"):
+        with open("btc_trades.jsonl", "r") as f:
+            for line in f:
+                try: trades.append(json.loads(line))
+                except: continue
+                
+    if trades:
+        df = pd.DataFrame(trades)
+        df['time'] = pd.to_datetime(df['timestamp'], unit='s').dt.strftime('%H:%M:%S')
+        st.dataframe(
+            df[['time', 'question', 'side', 'price', 'fair_prob', 'edge']].sort_values('timestamp', ascending=False),
+            use_container_width=True
+        )
+    else:
+        st.info("No trades executed yet.")
+
     st.subheader("📜 Live Logs")
     render_log_tail(BTC_LOG_FILE)
 
