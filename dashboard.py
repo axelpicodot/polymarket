@@ -19,6 +19,11 @@ BTC_BOT_SCRIPT = "btc_bot.bot" # Module style execution
 BTC_LOG_FILE = "btc_bot.log"
 BTC_PID_FILE = "btc_bot.pid"
 
+COPY_BOT_SCRIPT = "copy_bot.main"
+COPY_LOG_FILE = "copy_bot.log"
+COPY_PID_FILE = "copy_bot.pid"
+LEADERBOARD_FILE = "leaderboard.json"
+
 # --- Helper Functions ---
 
 def is_process_running(pid_file):
@@ -184,6 +189,61 @@ def btc_view():
     st.subheader("📜 Live Logs")
     render_log_tail(BTC_LOG_FILE)
 
+def copy_view():
+    st.header("©️ Copy Trading Bot")
+    st.info("Strategy: Mirroring Top 10 Monthly Traders from Leaderboard")
+    
+    col1, col2 = st.columns([1, 1])
+    
+    running, pid = is_process_running(COPY_PID_FILE)
+    
+    with col1:
+        st.subheader("Control")
+        if running:
+            st.success(f"Running (PID: {pid})")
+            if st.button("🔴 Stop Copy Bot"):
+                stop_process(COPY_PID_FILE)
+                st.rerun()
+        else:
+            st.warning("Stopped")
+            if st.button("🟢 Start Copy Bot"):
+                open(COPY_LOG_FILE, 'w').close()
+                # Run as module copy_bot.main
+                start_process(COPY_BOT_SCRIPT, COPY_PID_FILE, is_module=True)
+                time.sleep(1)
+                st.rerun()
+                
+    with col2:
+        st.subheader("Status")
+        st.metric("Target", "Top 10 / Month")
+        st.metric("Sizing", "Fixed $10")
+
+    st.markdown("---")
+    
+    # Leaderboard Display
+    st.subheader("🏆 Current Leaderboard (Top 10)")
+    if os.path.exists(LEADERBOARD_FILE):
+        try:
+            with open(LEADERBOARD_FILE, 'r') as f:
+                data = json.load(f)
+                traders = data.get('traders', [])
+                if traders:
+                    df = pd.DataFrame(traders)
+                    # Simple table
+                    st.dataframe(
+                        df[['rank', 'name', 'pnl', 'address']],
+                        use_container_width=True
+                    )
+                else:
+                    st.info("Leaderboard empty. Start bot to fetch.")
+        except:
+            st.error("Error reading leaderboard file.")
+    else:
+        st.info("Leaderboard file not found. Start bot to fetch.")
+
+    st.subheader("📜 Live Logs")
+    render_log_tail(COPY_LOG_FILE)
+
 
 # --- Main Layout ---
 
@@ -195,13 +255,16 @@ def main():
     auto_refresh = st.sidebar.checkbox("Enable Auto-Refresh", value=True)
     refresh_rate = st.sidebar.slider("Refresh Rate (s)", 1, 10, 2)
     
-    tab1, tab2 = st.tabs(["⚡ Arbitrage Bot", "₿ BTC Bot"])
+    tab1, tab2, tab3 = st.tabs(["⚡ Arbitrage Bot", "₿ BTC Bot", "©️ Copy Trading"])
     
     with tab1:
         arbitrage_view()
         
     with tab2:
         btc_view()
+
+    with tab3:
+        copy_view()
 
     # Shared Auto Refresh
     if auto_refresh:
