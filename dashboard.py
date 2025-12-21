@@ -407,7 +407,7 @@ def btc_15m_view():
                 
                 st.dataframe(
                     df[['time', 'side', 'price', 'edge', 'our_prob', 'size_usd', 'status']].iloc[::-1],
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
                 st.info("No trades recorded yet.")
