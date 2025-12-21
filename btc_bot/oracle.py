@@ -30,11 +30,22 @@ class BTCOracle:
 
     async def update_price(self):
         url = f"https://api.binance.com/api/v3/ticker/price?symbol={self.symbol}"
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as resp:
-                data = await resp.json()
-                self.price = float(data['price'])
-                self.last_update = time.time()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as resp:
+                    if resp.status != 200:
+                        logger.error(f"Binance API Error: {resp.status}")
+                        return
+                    data = await resp.json()
+                    
+                    if 'price' not in data:
+                        logger.error(f"Oracle Malformed Response: {data}")
+                        return
+
+                    self.price = float(data['price'])
+                    self.last_update = time.time()
+        except Exception as e:
+            logger.error(f"Oracle Connection Error: {e}")
 
     async def update_volatility(self):
         # Fetch last 30 days of daily candles
