@@ -428,18 +428,18 @@ def btc_15m_view():
     st.markdown("---")
     st.subheader("📜 Live Logs")
     try:
-        # Debug: show paths
-        abs_log_path = os.path.abspath(BTC_15M_LOG_FILE)
-        st.caption(f"📁 Looking for: {abs_log_path}")
-        
         if os.path.exists(BTC_15M_LOG_FILE):
             size = os.path.getsize(BTC_15M_LOG_FILE)
             if size > 0:
                 render_log_tail(BTC_15M_LOG_FILE)
             else:
-                st.info(f"Log file exists but is empty ({size} bytes)")
+                st.info("Log file is empty.")
         else:
-            st.info("No logs yet. Start the bot to see activity.")
+            # Check if we're on cloud
+            if os.path.exists("/mount/src"):
+                st.info("📡 Logs only available locally (bot runs on your machine, not cloud)")
+            else:
+                st.info("No logs yet. Start the bot to see activity.")
     except Exception as e:
         st.error(f"Error reading logs: {e}")
 
