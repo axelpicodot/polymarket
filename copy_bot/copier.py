@@ -46,11 +46,10 @@ class CopyBot:
         
         # 5. Apply Caps
         if my_size < self.min_trade_size:
-            # Optional: Ignore dust? Or floor at min?
-            # User wants to copy, maybe floor at min if confidence is non-zero.
-            # But if they bet $10 on $1M, it's noise.
-            if my_size < 1.0: return 0.0 # Ignore noise
-            return self.min_trade_size # Floor to min
+            # Floor to min size ($5) even if proportional size is small, 
+            # unless it's microscopic (< $0.10) which implies the trader is testing/dusting.
+            if my_size < 0.10: return 0.0 
+            return self.min_trade_size # Floor at $5 (or configured min)
             
         if my_size > self.max_trade_size:
             return self.max_trade_size
