@@ -344,6 +344,8 @@ def btc_15m_view():
         else:
             st.warning("🔴 Stopped")
             if st.button("▶️ Start Bot", key="start_15m"):
+                # Create log file if it doesn't exist
+                open(BTC_15M_LOG_FILE, 'a').close()
                 start_process(BTC_15M_SCRIPT, BTC_15M_PID_FILE, is_module=False)
                 st.rerun()
             
@@ -427,21 +429,7 @@ def btc_15m_view():
     
     st.markdown("---")
     st.subheader("📜 Live Logs")
-    try:
-        if os.path.exists(BTC_15M_LOG_FILE):
-            size = os.path.getsize(BTC_15M_LOG_FILE)
-            if size > 0:
-                render_log_tail(BTC_15M_LOG_FILE)
-            else:
-                st.info("Log file is empty.")
-        else:
-            # Check if we're on cloud
-            if os.path.exists("/mount/src"):
-                st.info("📡 Logs only available locally (bot runs on your machine, not cloud)")
-            else:
-                st.info("No logs yet. Start the bot to see activity.")
-    except Exception as e:
-        st.error(f"Error reading logs: {e}")
+    render_log_tail(BTC_15M_LOG_FILE)
 
 
 
