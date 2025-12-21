@@ -181,7 +181,7 @@ def btc_view():
         df['time'] = pd.to_datetime(df['timestamp'], unit='s').dt.strftime('%H:%M:%S')
         st.dataframe(
             df[['time', 'question', 'side', 'price', 'fair_prob', 'edge']].sort_values('timestamp', ascending=False),
-            use_container_width=True
+            width="stretch"
         )
     else:
         st.info("No trades executed yet.")
@@ -232,7 +232,7 @@ def copy_view():
                     # Simple table
                     st.dataframe(
                         df[['rank', 'name', 'pnl', 'address']],
-                        use_container_width=True
+                        width="stretch"
                     )
                 else:
                     st.info("Leaderboard empty. Start bot to fetch.")
