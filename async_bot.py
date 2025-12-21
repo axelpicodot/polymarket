@@ -61,7 +61,7 @@ class AsyncArbitrageBot:
         self.running = True
         load_dotenv()
         self.dry_run = os.getenv("DRY_RUN", "true").lower() == "true"
-        self.min_profit_spread = 0.005 
+        self.min_profit_spread = 0.002  # 0.2% minimum profit (more aggressive)
         self.taker_fee = 0.001 
         
         self.kpi = KPIMonitor()
