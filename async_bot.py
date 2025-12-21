@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 import aiohttp
 from py_clob_client.client import ClobClient
 from batch_execution import ExecutionStateMachine
+from auto_redeem import AutoRedeemManager
 from position_manager import PositionManager, KPIMonitor
 from ramp_manager import RampManager
 
@@ -81,6 +82,9 @@ class AsyncArbitrageBot:
         # Initialize Position Manager
         user_addr = os.getenv("POLYGON_ADDRESS") or "0x0000000000000000000000000000000000000000"
         self.position_manager = PositionManager(user_addr, dry_run=self.dry_run)
+        
+        # Auto-Redeem Manager
+        self.redeem_manager = AutoRedeemManager(clob_client=self.clob_client, dry_run=self.dry_run)
 
     async def fetch_active_markets(self):
         logger.info("Fetching top 500 active markets...")
