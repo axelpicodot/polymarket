@@ -9,146 +9,173 @@ import json
 
 st.set_page_config(page_title="Polymarket HFT ⚡", layout="wide")
 
-BOT_SCRIPT = "async_bot.py"
-LOG_FILE = "bot.log"
-OPPS_FILE = "opportunities.jsonl"
-PID_FILE = "bot.pid"
+# --- Globals ---
+ARB_BOT_SCRIPT = "async_bot.py"
+ARB_LOG_FILE = "bot.log"
+ARB_PID_FILE = "bot.pid"
+ARB_OPPS_FILE = "opportunities.jsonl"
 
-def is_bot_running():
-    if os.path.exists(PID_FILE):
+BTC_BOT_SCRIPT = "btc_bot.bot" # Module style execution
+BTC_LOG_FILE = "btc_bot.log"
+BTC_PID_FILE = "btc_bot.pid"
+
+# --- Helper Functions ---
+
+def is_process_running(pid_file):
+    if os.path.exists(pid_file):
         try:
-            with open(PID_FILE, 'r') as f:
+            with open(pid_file, 'r') as f:
                 pid = int(f.read())
-            os.kill(pid, 0) # Check if process exists
+            os.kill(pid, 0)
             return True, pid
         except:
             return False, None
     return False, None
 
-def start_bot():
-    if is_bot_running()[0]: return
-    # Clear logs
-    open(LOG_FILE, 'w').close()
-    open(OPPS_FILE, 'w').close()
-    
-    # Start process
+def start_process(script_name, pid_file, is_module=False):
+    running, _ = is_process_running(pid_file)
+    if running: return
+
     env = os.environ.copy()
-    # Ensure unbuffered output
     env["PYTHONUNBUFFERED"] = "1"
-    
-    # Use the current python executable (compatible with Streamlit Cloud)
     python_executable = sys.executable
+    
+    cmd = [python_executable]
+    if is_module:
+        cmd.extend(["-m", script_name])
+    else:
+        cmd.append(script_name)
+        
     process = subprocess.Popen(
-        [python_executable, BOT_SCRIPT],
-        stdout=subprocess.DEVNULL, # Logs strictly go to file via logging module
+        cmd,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         cwd=os.getcwd(),
         env=env
     )
     
-    with open(PID_FILE, 'w') as f:
+    with open(pid_file, 'w') as f:
         f.write(str(process.pid))
 
-def stop_bot():
-    running, pid = is_bot_running()
+def stop_process(pid_file):
+    running, pid = is_process_running(pid_file)
     if running and pid:
         try:
             os.kill(pid, signal.SIGTERM)
         except:
             pass
-    if os.path.exists(PID_FILE):
-        os.remove(PID_FILE)
+    if os.path.exists(pid_file):
+        os.remove(pid_file)
 
-def main():
-    st.title("⚡ Polymarket HFT Bot Dashboard")
-    
+def render_log_tail(file_path):
+    log_lines = []
+    if os.path.exists(file_path):
+        with open(file_path, 'r') as f:
+            lines = f.readlines()
+            # Show last 100 lines
+            log_lines = lines[-100:]
+            log_lines.reverse()
+    st.text_area("Logs", "".join(log_lines), height=300, key=f"log_{file_path}")
+
+# --- Views ---
+
+def arbitrage_view():
+    st.header("⚡ Arbitrage Bot")
     col1, col2 = st.columns([1, 1])
     
-    running, pid = is_bot_running()
+    running, pid = is_process_running(ARB_PID_FILE)
     
     with col1:
-        st.header("Control Center")
+        st.subheader("Control")
         if running:
-            st.success(f"Bot is RUNNING (PID: {pid})")
-            if st.button("🔴 Stop Bot"):
-                stop_bot()
+            st.success(f"Running (PID: {pid})")
+            if st.button("🔴 Stop Arbitrage"):
+                stop_process(ARB_PID_FILE)
                 st.rerun()
         else:
-            st.warning("Bot is STOPPED")
-            if st.button("🟢 Start Bot"):
-                start_bot()
-                time.sleep(1) # Wait for startup
+            st.warning("Stopped")
+            if st.button("🟢 Start Arbitrage"):
+                # Clear files
+                open(ARB_LOG_FILE, 'w').close()
+                open(ARB_OPPS_FILE, 'w').close()
+                start_process(ARB_BOT_SCRIPT, ARB_PID_FILE, is_module=False)
+                time.sleep(1)
                 st.rerun()
                 
     with col2:
-        st.header("Metrics")
-        st.metric("Mode", "Async HFT")
-        
+        st.subheader("Metrics")
+        st.metric("Strategy", "Delta Neutral Arb")
+
     st.markdown("---")
     
-    # Logs and Opportunities
-    
-    # Live Logs Reader
-    st.subheader("📜 Live Logs (tailing bot.log)")
-    log_lines = []
-    if os.path.exists(LOG_FILE):
-        with open(LOG_FILE, 'r') as f:
-            log_lines = f.readlines()[-50:] # Last 50 lines
-            log_lines.reverse() # Newest first
-    
-    st.text_area("Logs", "".join(log_lines), height=300)
-    
-    # KPI Monitor logic
-    st.subheader("📊 Performance KPIs")
+    # KPIs
+    st.subheader("📊 Statistics")
     kpi_file = "kpi.json"
-    
-    # Check Logs for Canary Status (hacky but functional for now)
-    # Ideally async_bot dumps state to file. 
-    # Let's trust logs for now, or just show KPIs.
-    
     if os.path.exists(kpi_file):
         try:
             with open(kpi_file, 'r') as f:
                 stats = json.load(f)
-            
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric("Opps Seen", stats.get('opps_seen', 0))
-            k2.metric("Batches Sent", stats.get('batches_sent', 0))
-            
-            success = stats.get('batches_success', 0)
-            failed = stats.get('batches_failed', 0)
-            rate = (success / (success + failed) * 100) if (success + failed) > 0 else 0
-            k3.metric("Win Rate", f"{rate:.1f}%")
-            
-            k4.metric("Unwinds", stats.get('unwinds_triggered', 0), delta_color="inverse")
-        except:
-            st.error("Error reading KPIs")
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Opportunities", stats.get('opps_seen', 0))
+            k2.metric("Orders Sent", stats.get('batches_sent', 0))
+            k3.metric("Unwinds", stats.get('unwinds_triggered', 0))
+        except: pass
+
+    st.subheader("📜 Live Logs")
+    render_log_tail(ARB_LOG_FILE)
+
+def btc_view():
+    st.header("₿ BTC Probabilistic Bot")
+    st.info("Strategy: Log-Normal Fair Value Pricing vs Polymarket Orderbook")
+    
+    col1, col2 = st.columns([1, 1])
+    
+    running, pid = is_process_running(BTC_PID_FILE)
+    
+    with col1:
+        st.subheader("Control")
+        if running:
+            st.success(f"Running (PID: {pid})")
+            if st.button("🔴 Stop BTC Bot"):
+                stop_process(BTC_PID_FILE)
+                st.rerun()
+        else:
+            st.warning("Stopped")
+            if st.button("🟢 Start BTC Bot"):
+                open(BTC_LOG_FILE, 'w').close()
+                start_process(BTC_BOT_SCRIPT, BTC_PID_FILE, is_module=True)
+                time.sleep(1)
+                st.rerun()
+                
+    with col2:
+        st.subheader("Validation")
+        st.metric("Oracle", "Binance Spot")
+        st.metric("Model", "Neutral Drift")
 
     st.markdown("---")
-    st.info("🐥 **Canary Mode Active**: Bot starts with **$2.00** transactions. Budget will increase automatically if checks pass.")
+    st.subheader("📜 Live Logs")
+    render_log_tail(BTC_LOG_FILE)
 
-    # Opportunities Table
-    st.subheader("💰 Detected Arbitrages")
-    opps = []
-    if os.path.exists(OPPS_FILE):
-        with open(OPPS_FILE, 'r') as f:
-            for line in f:
-                try:
-                    opps.append(json.loads(line))
-                except: continue
+
+# --- Main Layout ---
+
+def main():
+    st.title("Polymarket Bot Suite")
     
-    if opps:
-        df = pd.DataFrame(opps)
-        df['time'] = pd.to_datetime(df['timestamp'], unit='s').dt.strftime('%H:%M:%S')
-        st.dataframe(
-            df[['time', 'question', 'cost', 'profit']].sort_values('timestamp', ascending=False),
-            use_container_width=True
-        )
-    else:
-        st.info("No opportunities detected yet.")
+    tab1, tab2 = st.tabs(["⚡ Arbitrage Bot", "₿ BTC Bot"])
+    
+    with tab1:
+        arbitrage_view()
+        
+    with tab2:
+        btc_view()
 
-    # Auto-refresh
-    if running:
+    # Shared Auto Refresh
+    # Only refresh if at least one bot is running to save resources if idle
+    r1, _ = is_process_running(ARB_PID_FILE)
+    r2, _ = is_process_running(BTC_PID_FILE)
+    
+    if r1 or r2:
         time.sleep(2)
         st.rerun()
 

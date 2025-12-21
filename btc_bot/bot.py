@@ -12,7 +12,14 @@ from py_clob_client.client import ClobClient
 from dotenv import load_dotenv
 import os
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("btc_bot.log"),
+        logging.StreamHandler()
+    ]
+)
 logger = logging.getLogger("BTCBot")
 
 class BTCBot:
@@ -21,6 +28,10 @@ class BTCBot:
         self.oracle = BTCOracle()
         self.running = True
         
+        # Write PID for dashboard tracking (optional but good practice)
+        with open("btc_bot.pid", "w") as f:
+            f.write(str(os.getpid()))
+
         # Init Clob
         host = "https://clob.polymarket.com"
         key = os.getenv("PK") or os.getenv("PRIVATE_KEY")
