@@ -121,7 +121,7 @@ class CopyBot:
                      
              if not activities: return
                      
-            for act in activities:
+             for act in activities:
                 # Unique ID for the activity
                 tx_hash = act.get('transactionHash')
                 if not tx_hash or tx_hash in self.seen_txs:
