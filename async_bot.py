@@ -243,7 +243,12 @@ class AsyncArbitrageBot:
         fee_mult = 1.0 + self.taker_fee
         total_cost = (avg_a * fee_mult) + (avg_b * fee_mult)
         
-        if total_cost < (1.0 - self.min_profit_spread):
+        # Log every scan periodically for debugging
+        threshold = 1.0 - self.min_profit_spread
+        if total_cost < 1.02:  # Only log if close to profitable
+            logger.info(f"📊 Near-Opp: {meta_a['question'][:40]}... | YES:{avg_a:.3f} + NO:{avg_b:.3f} = {total_cost:.4f} (need <{threshold:.3f})")
+        
+        if total_cost < threshold:
             # Check Backlog Guard
             if self.position_manager.get_pending_count() > 5:
                 logger.warning("Bot Paused: Merge Backlog High")
