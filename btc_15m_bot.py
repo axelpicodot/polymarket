@@ -187,7 +187,7 @@ class BTC15MinBot:
         if minutes_left < MINUTES_BEFORE_CLOSE or minutes_left > 15:
             return
         
-        logger.info(f"📊 Market: {question[:50]}... | {minutes_left:.1f} min left")
+        logger.info(f"📊 Market: {question[:50]}... | {market.get('minutes_left', 0):.1f} min left")
         
         # 2. Get probability estimate
         analysis = await self.analyze_market()
@@ -206,17 +206,15 @@ class BTC15MinBot:
             self.stats["trades_skipped_vol"] += 1
             return
         
-        # 4. Get market prices
-        token_ids = json.loads(market.get('clobTokenIds', '[]'))
-        if len(token_ids) != 2:
-            return
+        # 4. Get market prices (already parsed from find_active_market)
+        token_up = market.get('up_token')
+        token_down = market.get('down_token')
+        price_up = market.get('up_price', 0.5)
+        price_down = market.get('down_price', 0.5)
         
-        token_up, token_down = token_ids[0], token_ids[1]
-        prices = await self.get_token_prices(token_up, token_down)
-        if not prices:
+        if not token_up or not token_down:
+            logger.warning("Missing token IDs")
             return
-        
-        price_up, price_down = prices
         
         # 5. Calculate edge for BOTH sides
         edge_up = p_up - price_up      # Edge if we buy UP
@@ -324,27 +322,61 @@ class BTC15MinBot:
         return current_vol > threshold
 
     async def find_active_market(self):
+        """Find current active 15-min BTC market using slug pattern."""
         try:
-            url = f"{GAMMA_API}/markets?active=true&closed=false&limit=100"
-            async with self.session.get(url) as resp:
-                if resp.status != 200:
-                    return None
-                markets = await resp.json()
+            now_ts = int(time.time())
+            now_dt = datetime.now(timezone.utc)
             
-            for m in markets:
-                q = m.get('question', '').lower()
-                if 'bitcoin' in q and 'up or down' in q:
-                    end_time = m.get('endDate')
-                    if end_time:
-                        try:
-                            end_dt = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
-                            mins = (end_dt - datetime.now(timezone.utc)).total_seconds() / 60
-                            if 0 < mins < 20:
-                                return m
-                        except:
-                            continue
+            # 15-min windows (900 seconds)
+            current_window = (now_ts // 900) * 900
+            
+            # Check current and next few windows
+            for offset in range(0, 4):
+                ts = current_window + (offset * 900)
+                slug = f'btc-updown-15m-{ts}'
+                
+                url = f'https://gamma-api.polymarket.com/markets?slug={slug}'
+                async with self.session.get(url) as resp:
+                    if resp.status != 200:
+                        continue
+                    markets = await resp.json()
+                    
+                    if not markets:
+                        continue
+                    
+                    m = markets[0]
+                    end_str = m.get('endDate', '')
+                    if not end_str:
+                        continue
+                    
+                    end_dt = datetime.fromisoformat(end_str.replace('Z', '+00:00'))
+                    mins_left = (end_dt - now_dt).total_seconds() / 60
+                    
+                    # Only trade markets with 3-15 minutes left
+                    if MINUTES_BEFORE_CLOSE < mins_left < 15:
+                        # Parse outcomes to determine UP/DOWN mapping
+                        outcomes = json.loads(m.get('outcomes', '[]'))
+                        prices = json.loads(m.get('outcomePrices', '[]'))
+                        tokens = json.loads(m.get('clobTokenIds', '[]'))
+                        
+                        if len(outcomes) == 2 and len(prices) == 2 and len(tokens) == 2:
+                            # Map UP/DOWN to correct indices
+                            up_idx = 0 if outcomes[0].lower() == 'up' else 1
+                            down_idx = 1 - up_idx
+                            
+                            return {
+                                **m,
+                                'minutes_left': mins_left,
+                                'up_token': tokens[up_idx],
+                                'down_token': tokens[down_idx],
+                                'up_price': float(prices[up_idx]),
+                                'down_price': float(prices[down_idx])
+                            }
+            
             return None
-        except:
+            
+        except Exception as e:
+            logger.error(f"Market search error: {e}")
             return None
 
     async def get_token_prices(self, token_up, token_down):
