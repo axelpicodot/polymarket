@@ -142,10 +142,10 @@ class AsyncArbitrageBot:
                         
                         # 2. WS Staleness Kill Switch
                         latency = now - self.ws_last_msg_time
-                        if latency > 2.0:
-                            logger.error(f"⚠️ WS STALE ({latency:.2f}s) > 2s. Force Reconnect.")
+                        if latency > 30.0:
+                            logger.error(f"⚠️ WS STALE ({latency:.2f}s) > 30s. Force Reconnect.")
                             break # Break loop to reconnect
-                        elif latency > 0.5:
+                        # Removed aggressive 0.5s check
                             # 500ms Pause - we just skip processing/trading this frame effectively
                             # But we still update the time to avoid loop break
                             # In a real event loop we might set a flag 'trading_paused'

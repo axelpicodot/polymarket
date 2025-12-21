@@ -1,4 +1,5 @@
 import streamlit as st
+import sys
 import pandas as pd
 import time
 import os
@@ -35,9 +36,8 @@ def start_bot():
     # Ensure unbuffered output
     env["PYTHONUNBUFFERED"] = "1"
     
-    # Use the venv python
-    python_executable = os.path.join(os.getcwd(), "venv", "bin", "python3")
-    
+    # Use the current python executable (compatible with Streamlit Cloud)
+    python_executable = sys.executable
     process = subprocess.Popen(
         [python_executable, BOT_SCRIPT],
         stdout=subprocess.DEVNULL, # Logs strictly go to file via logging module
