@@ -72,10 +72,18 @@ def render_log_tail(file_path):
     if os.path.exists(file_path):
         with open(file_path, 'r') as f:
             lines = f.readlines()
-            # Show last 100 lines
-            log_lines = lines[-100:]
+            # Show last 50 lines (less clutter)
+            log_lines = lines[-50:]
+            # No reverse for st.code, we want chronological usually? 
+            # actually user prefers newest at top?
+            # Let's keep newest at top (reverse) as per previous impl
             log_lines.reverse()
-    st.text_area("Logs", "".join(log_lines), height=300, key=f"log_{file_path}")
+    
+    # st.code is better for logs (read only)
+    st.code("".join(log_lines), language="log")
+
+# --- Views ---
+# (Updated in main loop below)
 
 # --- Views ---
 
@@ -162,6 +170,11 @@ def btc_view():
 def main():
     st.title("Polymarket Bot Suite")
     
+    # Sidebar Controls
+    st.sidebar.header("Settings")
+    auto_refresh = st.sidebar.checkbox("Enable Auto-Refresh", value=True)
+    refresh_rate = st.sidebar.slider("Refresh Rate (s)", 1, 10, 2)
+    
     tab1, tab2 = st.tabs(["⚡ Arbitrage Bot", "₿ BTC Bot"])
     
     with tab1:
@@ -171,12 +184,8 @@ def main():
         btc_view()
 
     # Shared Auto Refresh
-    # Only refresh if at least one bot is running to save resources if idle
-    r1, _ = is_process_running(ARB_PID_FILE)
-    r2, _ = is_process_running(BTC_PID_FILE)
-    
-    if r1 or r2:
-        time.sleep(2)
+    if auto_refresh:
+        time.sleep(refresh_rate)
         st.rerun()
 
 if __name__ == "__main__":
