@@ -15,10 +15,47 @@ class CopyBot:
         self.seen_txs = set()
         self.running = False
         
-        # Sizing Configuration (User requested proportional to bankroll)
-        # For now, we use a fixed percentage or fixed amount as "proportional" logic needs total bankroll which varies.
-        # Let's start with a safe fixed amount per copy trade.
-        self.copy_size_usd = 10.0 # Default start small
+        # Sizing Configuration
+        self.my_bankroll = 1000.0 # Virtual Bankroll for sizing
+        self.min_trade_size = 5.0  # Min USD to bother trading
+        self.max_trade_size = 200.0 # Safety Cap (20% of bankroll)
+        
+    def calculate_size(self, trader, activity):
+        # 1. Get Trader's Bet Size (USD)
+        trader_bet_usd = activity.get('usdcSize')
+        if not trader_bet_usd:
+            # Fallback: Size * Price
+            size = float(activity.get('size', 0))
+            price = float(activity.get('price', 0))
+            trader_bet_usd = size * price
+            
+        if trader_bet_usd <= 0: return 0.0
+
+        # 2. Estimate Trader's Bankroll
+        # Heuristic: Assume Bankroll is roughly 2x their Monthly PnL, but at least $1M for top traders.
+        trader_pnl = float(trader.get('pnl', 0))
+        est_trader_bankroll = max(trader_pnl * 2, 1_000_000.0)
+        
+        # 3. Calculate Fraction
+        fraction = trader_bet_usd / est_trader_bankroll
+        
+        # 4. Apply to My Bankroll
+        my_size = fraction * self.my_bankroll
+        
+        logger.info(f"⚖️ Sizing: Trader bet ${trader_bet_usd:.2f} (~{fraction:.2%} of ${est_trader_bankroll/1M:.1f}M) -> My Size: ${my_size:.2f}")
+        
+        # 5. Apply Caps
+        if my_size < self.min_trade_size:
+            # Optional: Ignore dust? Or floor at min?
+            # User wants to copy, maybe floor at min if confidence is non-zero.
+            # But if they bet $10 on $1M, it's noise.
+            if my_size < 1.0: return 0.0 # Ignore noise
+            return self.min_trade_size # Floor to min
+            
+        if my_size > self.max_trade_size:
+            return self.max_trade_size
+            
+        return my_size
         
     async def start(self):
         self.running = True
@@ -206,7 +243,14 @@ class CopyBot:
                 # Let's just buy at current market price if reasonable.
                 
                 # Calculate Size (Shares) = USD / Price
-                size_shares = self.copy_size_usd / best_ask
+                
+                # Dynamic Sizing
+                trade_size_usd = self.calculate_size(trader, activity)
+                if trade_size_usd <= 0:
+                    logger.info("Skipping trade: Size too small (Dust/Noise).")
+                    return
+
+                size_shares = trade_size_usd / best_ask
                 
                 # Execute
                 if self.execution and hasattr(self.execution, 'client'):

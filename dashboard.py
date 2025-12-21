@@ -216,7 +216,7 @@ def copy_view():
     with col2:
         st.subheader("Status")
         st.metric("Target", "Top 10 / Month")
-        st.metric("Sizing", "Fixed $10")
+        st.metric("Sizing", "Proportional ($1k Bankroll)")
 
     st.markdown("---")
     
