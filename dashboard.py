@@ -24,6 +24,13 @@ COPY_LOG_FILE = "copy_bot.log"
 COPY_PID_FILE = "copy_bot.pid"
 LEADERBOARD_FILE = "leaderboard.json"
 
+# BTC 15-Min Bot
+BTC_15M_SCRIPT = "btc_15m_bot"
+BTC_15M_LOG_FILE = "btc_15m.log"
+BTC_15M_PID_FILE = "btc_15m.pid"
+BTC_15M_STATS_FILE = "btc_15m_stats.json"
+BTC_15M_TRADES_FILE = "btc_15m_trades.jsonl"
+
 # --- Helper Functions ---
 
 def is_process_running(pid_file):
@@ -319,6 +326,95 @@ def copy_view():
     render_log_tail(COPY_LOG_FILE)
 
 
+def btc_15m_view():
+    """BTC 15-Minute Up/Down Bot view."""
+    st.header("🎰 BTC 15-Min Up/Down Bot")
+    
+    col1, col2 = st.columns([1, 3])
+    
+    with col1:
+        st.subheader("🎛️ Controls")
+        running, pid = is_process_running(BTC_15M_PID_FILE)
+        
+        if running:
+            st.success(f"🟢 Running (PID: {pid})")
+            if st.button("⏹️ Stop Bot", key="stop_15m"):
+                stop_process(BTC_15M_PID_FILE)
+                st.rerun()
+        else:
+            st.warning("🔴 Stopped")
+            if st.button("▶️ Start Bot", key="start_15m"):
+                start_process(BTC_15M_SCRIPT, BTC_15M_PID_FILE, is_module=False)
+                st.rerun()
+    
+    with col2:
+        st.subheader("📊 Performance Stats")
+        
+        if os.path.exists(BTC_15M_STATS_FILE):
+            try:
+                with open(BTC_15M_STATS_FILE, 'r') as f:
+                    stats = json.load(f)
+                
+                c1, c2, c3, c4, c5 = st.columns(5)
+                c1.metric("Bankroll", f"${stats.get('current_bankroll', 1000):.2f}")
+                c2.metric("Total Bets", stats.get('total_bets', 0))
+                
+                wins = stats.get('wins', 0)
+                total = stats.get('total_bets', 1)
+                win_rate = wins / max(total, 1) * 100
+                c3.metric("Win Rate", f"{win_rate:.1f}%")
+                
+                pnl = stats.get('realized_pnl', 0)
+                c4.metric("Realized PNL", f"${pnl:+.2f}")
+                c5.metric("Vol Skips", stats.get('trades_skipped_vol', 0))
+                
+                # Secondary stats
+                c6, c7, c8 = st.columns(3)
+                c6.metric("Wins", stats.get('wins', 0))
+                c7.metric("Losses", stats.get('losses', 0))
+                c8.metric("Total Wagered", f"${stats.get('total_wagered', 0):.2f}")
+                
+            except Exception as e:
+                st.error(f"Error loading stats: {e}")
+        else:
+            st.info("No stats yet. Start the bot to begin trading.")
+    
+    st.markdown("---")
+    st.subheader("📜 Recent Trades")
+    
+    if os.path.exists(BTC_15M_TRADES_FILE):
+        try:
+            trades = []
+            with open(BTC_15M_TRADES_FILE, 'r') as f:
+                for line in f:
+                    try:
+                        trades.append(json.loads(line))
+                    except:
+                        pass
+            
+            if trades:
+                df = pd.DataFrame(trades[-20:])  # Last 20
+                df['time'] = pd.to_datetime(df['timestamp'], unit='s').dt.strftime('%H:%M:%S')
+                df['edge'] = df['edge'].apply(lambda x: f"{x*100:+.1f}%")
+                df['our_prob'] = df.get('our_probability', df.get('confidence', 0.5)).apply(lambda x: f"{x*100:.0f}%")
+                df['price'] = df['price'].apply(lambda x: f"{x*100:.0f}%")
+                
+                st.dataframe(
+                    df[['time', 'side', 'price', 'edge', 'our_prob', 'size_usd', 'status']].iloc[::-1],
+                    use_container_width=True
+                )
+            else:
+                st.info("No trades recorded yet.")
+        except Exception as e:
+            st.error(f"Error: {e}")
+    else:
+        st.info("No trades recorded yet.")
+    
+    st.markdown("---")
+    st.subheader("📜 Live Logs")
+    render_log_tail(BTC_15M_LOG_FILE)
+
+
 
 # --- Main Layout ---
 
@@ -330,15 +426,18 @@ def main():
     auto_refresh = st.sidebar.checkbox("Enable Auto-Refresh", value=True)
     refresh_rate = st.sidebar.slider("Refresh Rate (s)", 1, 10, 2)
     
-    tab1, tab2, tab3 = st.tabs(["⚡ Arbitrage Bot", "₿ BTC Bot", "©️ Copy Trading"])
+    tab1, tab2, tab3, tab4 = st.tabs(["⚡ Arbitrage", "₿ BTC Long", "🎰 BTC 15m", "©️ Copy Trading"])
     
     with tab1:
         arbitrage_view()
         
     with tab2:
         btc_view()
-
+    
     with tab3:
+        btc_15m_view()
+
+    with tab4:
         copy_view()
 
     # Shared Auto Refresh
