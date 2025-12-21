@@ -46,10 +46,10 @@ class CopyBot:
         
         # 5. Apply Caps
         if my_size < self.min_trade_size:
-            # Floor to min size ($5) even if proportional size is small, 
-            # unless it's microscopic (< $0.10) which implies the trader is testing/dusting.
-            if my_size < 0.10: return 0.0 
-            return self.min_trade_size # Floor at $5 (or configured min)
+            # User request: "Take ALL trades"
+            # Even if the proportional size is tiny (dust), we execute the Minimum Size ($5).
+            # We only skip if the calculated size is literally 0 (which shouldn't happen if trader_bet > 0).
+            return self.min_trade_size
             
         if my_size > self.max_trade_size:
             return self.max_trade_size
