@@ -290,17 +290,24 @@ class BTC15MinBot:
         Returns P(UP), normalized score, and volatility.
         """
         try:
-            url = f"{BINANCE_API}/klines?symbol=BTCUSDT&interval=1m&limit={LOOKBACK_CANDLES}"
+            # Switch to Coinbase Public API (No Geo-Blocking)
+            # Response: [time, low, high, open, close, volume] (Newest First)
+            url = "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60"
             
             async with self.session.get(url) as resp:
                 if resp.status != 200:
-                    logger.warning(f"⚠️ Binance API Error: {resp.status}")
+                    logger.warning(f"⚠️ Coinbase API Error: {resp.status}")
                     return None
                 candles = await resp.json()
             
             if len(candles) < LOOKBACK_CANDLES:
                 logger.warning(f"⚠️ Insufficient candles: {len(candles)}/{LOOKBACK_CANDLES}")
                 return None
+            
+            # Coinbase returns Newest First -> Reverse to Oldest First
+            candles.reverse()
+             # Slice to keep only needed lookback
+            candles = candles[-LOOKBACK_CANDLES:]
             
             closes = [float(c[4]) for c in candles]
             volumes = [float(c[5]) for c in candles]
