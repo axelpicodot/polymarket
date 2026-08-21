@@ -673,11 +673,14 @@ impl Engine {
             let net = sell_net_per_share(avg, cur.info.taker_fee_bps);
             let avg_cost = pos.avg_cost();
             let s = &self.cfg.signal;
+            // stop_fair trusts the absolute model level; in book-anchored mode
+            // entries deliberately don't, so only the price stop applies there.
+            let stop_fair_active = !s.anchor.eq_ignore_ascii_case("book");
             let reason = if net >= avg_cost + s.take_profit {
                 Some("take_profit")
             } else if net <= avg_cost - s.stop_loss_price {
                 Some("stop_price")
-            } else if fair_o <= avg_cost - s.stop_loss_fair {
+            } else if stop_fair_active && fair_o <= avg_cost - s.stop_loss_fair {
                 Some("stop_fair")
             } else if ttl < s.flatten_ttl_s && fair_o < s.hold_min_fair {
                 Some("flatten_pre_resolution")
@@ -793,6 +796,16 @@ impl Engine {
             let fee_ps = taker_fee_usdc(cur.info.taker_fee_bps, avg, 1.0);
             let edge = target_o - avg - fee_ps;
             if edge < s.min_edge {
+                continue;
+            }
+            // Book-anchored entries still refuse trades the absolute model
+            // calls a clear overpay — inheriting a mispriced book level is not
+            // latency capture.
+            if delta_fair.is_some() && fair_o - (avg + fee_ps) < -s.fair_veto {
+                tracing::debug!(
+                    "fair veto on {}: model {:.3} vs cost {:.3}",
+                    outcome.as_str(), fair_o, avg + fee_ps
+                );
                 continue;
             }
             if edge > s.max_edge {

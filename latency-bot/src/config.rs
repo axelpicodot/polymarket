@@ -91,6 +91,9 @@ pub struct SignalCfg {
     /// absolute model-vs-market disagreement cancels out.
     /// "model": trade the absolute fair value vs the book (model-confident mode).
     pub anchor: String,
+    /// In "book" anchor mode: veto an entry when the absolute model says we'd
+    /// be overpaying by more than this, even if the book lags the move.
+    pub fair_veto: f64,
     /// Only evaluate entries within `jump_arm_ms` after a spot move of at least
     /// `jump_bps` basis points over `jump_window_ms` (the latency trigger).
     pub require_jump: bool,
@@ -129,6 +132,7 @@ impl Default for SignalCfg {
             min_edge: 0.03,
             max_edge: 0.30,
             anchor: "book".into(),
+            fair_veto: 0.10,
             require_jump: true,
             jump_bps: 8.0,
             jump_window_ms: 2_000,

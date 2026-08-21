@@ -11,9 +11,10 @@ seuil. Deux modes :
   carnet réel (avec latence simulée), PnL suivi trade par trade dans un ledger
   JSONL. Aucun fonds, aucune clé requise. **C'est le mode qui répond à la
   question « est-ce que les PnL sont réels ? »**
-- **`live`** : mêmes signaux, ordres FOK réellement signés (EIP-712) et postés
-  sur le CLOB. Double opt-in obligatoire (`mode="live"` **et** `--live`), clé
-  privée via variable d'environnement, garde-fous de taille.
+- **`live`** : mêmes signaux, ordres FAK (immediate-or-cancel) réellement
+  signés (EIP-712) et postés sur le CLOB. Double opt-in obligatoire
+  (`mode="live"` **et** `--live`), clé privée via variable d'environnement,
+  garde-fous de taille.
 
 ## Ce que le bot fait vraiment (et ne fait pas)
 

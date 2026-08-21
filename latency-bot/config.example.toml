@@ -46,6 +46,9 @@ max_edge = 0.30
 # désaccord absolu modèle-vs-marché s'annule ; seul le retard reste.
 # "model" : trade la fair value absolue contre le carnet (mode conviction).
 anchor = "book"
+# En mode "book" : véto si le modèle absolu estime qu'on surpaye de plus de
+# cette valeur (hériter d'un carnet mal calé n'est pas de la latence).
+fair_veto = 0.10
 # Déclencheur de latence : on n'évalue une entrée que dans les jump_arm_ms
 # suivant un mouvement spot d'au moins jump_bps points de base sur jump_window_ms.
 require_jump = true

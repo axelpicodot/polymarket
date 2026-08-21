@@ -63,7 +63,9 @@ impl LiveExec {
         let _ = self.client.get(&url).send().await;
     }
 
-    /// Build + sign + POST a Fill-Or-Kill taker order.
+    /// Build + sign + POST a Fill-And-Kill (immediate-or-cancel) taker order:
+    /// fills whatever crosses at the limit, cancels the rest — mirrors the
+    /// paper executor's partial-fill behavior.
     pub async fn execute(
         &self,
         market: &MarketInfo,
@@ -74,7 +76,8 @@ impl LiveExec {
     ) -> Result<ExecResult> {
         let t0 = now_ms();
         let tick = if market.tick > 0.0 { market.tick } else { 0.001 };
-        // Cross a bit further than the walked price so FOK doesn't miss by a tick.
+        // Cross a bit further than the walked price so the taker order doesn't
+        // miss by a tick.
         let cross = self.cross_ticks as f64 * tick;
         let price = match side {
             Side::Buy => round_to_tick(limit_price + cross, tick),
@@ -131,7 +134,7 @@ impl LiveExec {
                 "signature": format!("0x{}", hex::encode(sig)),
             },
             "owner": self.creds.key,
-            "orderType": "FOK",
+            "orderType": "FAK",
         })
         .to_string();
 
@@ -160,7 +163,7 @@ impl LiveExec {
             });
         }
 
-        // FOK: response amounts tell us exactly what happened.
+        // FAK: response amounts tell us exactly what filled.
         let making = parse_amount(&v["makingAmount"]);
         let taking = parse_amount(&v["takingAmount"]);
         let (filled, avg) = match side {
