@@ -5,3 +5,7 @@ __pycache__/
 *.log
 *.pid
 .DS_Store
+
+# Rust latency bot
+latency-bot/target/
+latency-bot/data/
