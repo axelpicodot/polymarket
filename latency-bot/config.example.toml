@@ -1,0 +1,112 @@
+# pm-latency-bot — configuration d'exemple
+# Copiez ce fichier vers config.toml puis ajustez.
+#
+#   cp config.example.toml config.toml
+#   cargo run --release -- run
+#
+# Par défaut : mode PAPER (données réelles, exécutions simulées, aucun fonds requis).
+
+# "paper" ou "live". Le mode live exige EN PLUS le flag --live sur la CLI
+# et POLY_PRIVATE_KEY dans l'environnement (double opt-in volontaire).
+mode = "paper"
+
+[endpoints]
+# Valeurs par défaut correctes pour Polymarket ; ne changez que si nécessaire.
+gamma = "https://gamma-api.polymarket.com"
+clob = "https://clob.polymarket.com"
+clob_ws = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
+# Sources spot essayées dans l'ordre ; rotation automatique en cas d'échec
+# (binance.com est géo-bloqué dans certaines régions → binance-vision/coinbase).
+spot_sources = ["binance", "binance-vision", "coinbase"]
+binance_ws = "wss://stream.binance.com:9443/stream?streams=btcusdt@bookTicker/btcusdt@aggTrade"
+binance_vision_ws = "wss://data-stream.binance.vision/stream?streams=btcusdt@bookTicker/btcusdt@aggTrade"
+coinbase_ws = "wss://ws-feed.exchange.coinbase.com"
+binance_vision_rest = "https://data-api.binance.vision"
+
+[market]
+# Série des marchés 15 minutes BTC : slug = "btc-updown-15m-{début_de_fenêtre_unix}".
+slug_prefix = "btc-updown-15m"
+period_s = 900
+# Épingler un slug précis au lieu de la découverte glissante (debug) :
+# pin_slug = "btc-updown-15m-1787270400"
+discovery_interval_s = 20
+# Si on rejoint une fenêtre en cours sans pouvoir reconstruire le TWAP partiel
+# (klines indisponibles), on ne trade la fenêtre que si moins de 25 % est écoulé.
+max_unseeded_join_frac = 0.25
+
+[signal]
+# Edge net minimal (fair value − prix payé − frais taker), en points de proba.
+# 0.03 = 3 centimes par part de 1 $. En dessous, le trade n'est pas pris.
+min_edge = 0.03
+# Garde-fou : au-delà de cet edge, le signal est jugé suspect (strike/vol
+# faussés, carnet cassé) et ignoré plutôt que tradé.
+max_edge = 0.30
+# "book" (défaut) : mode latence pure — la cible d'entrée est le mid ACTUEL du
+# carnet (encore périmé) + le MOUVEMENT de fair value depuis le saut spot. Le
+# désaccord absolu modèle-vs-marché s'annule ; seul le retard reste.
+# "model" : trade la fair value absolue contre le carnet (mode conviction).
+anchor = "book"
+# Déclencheur de latence : on n'évalue une entrée que dans les jump_arm_ms
+# suivant un mouvement spot d'au moins jump_bps points de base sur jump_window_ms.
+require_jump = true
+jump_bps = 8.0
+jump_window_ms = 2000
+jump_arm_ms = 3000
+# Multiplicateur sur la vol réalisée (les marchés « pricent » des queues épaisses).
+vol_mult = 1.25
+# Amorce de la vol 1s (relative, par seconde^0.5) avant d'avoir assez de données.
+vol_seed_1s = 0.0002
+vol_halflife_s = 300.0
+# Pas d'entrée dans les 20 premières secondes (incertitude sur le strike)…
+min_elapsed_s = 20.0
+# …ni à moins de 45 s de l'expiration.
+min_ttl_s = 45.0
+# Sortie : take-profit quand le produit net (frais déduits) dépasse le coût de ce montant.
+take_profit = 0.02
+# Stop : on coupe si la fair value passe autant SOUS notre prix de revient.
+stop_loss_fair = 0.08
+# Stop prix : on coupe si le produit net de revente tombe autant sous le coût.
+stop_loss_price = 0.12
+# À moins de flatten_ttl_s de la fin : on ne garde jusqu'à résolution que si
+# fair >= hold_min_fair, sinon on solde au marché.
+flatten_ttl_s = 75.0
+hold_min_fair = 0.80
+# Spread max acceptable pour considérer le carnet tradable.
+max_spread = 0.08
+eval_throttle_ms = 25
+
+[risk]
+# Notionnel visé par entrée (USDC). Restez petit.
+trade_usdc = 10.0
+# Plafond du coût total des positions ouvertes.
+max_open_usdc = 30.0
+max_trades_per_window = 4
+entry_cooldown_ms = 5000
+# Coupe-circuit : plus d'entrées si le PnL réalisé du jour <= -cette valeur.
+daily_loss_limit = 50.0
+# Pause après N pertes consécutives, pendant loss_pause_s secondes.
+max_consecutive_losses = 4
+loss_pause_s = 1800
+
+[paper]
+# Latence simulée signal→exchange : le fill est calculé sur le carnet TEL QU'IL
+# EST APRÈS ce délai (l'anti-sélection est donc en partie modélisée).
+sim_latency_ms = 150
+bankroll = 200.0
+# true = comportement FOK strict (tout ou rien au prix limite).
+all_or_nothing = false
+
+[live]
+# 0 = EOA directe, 1 = compte email/Magic (le plus courant), 2 = proxy navigateur (Gnosis).
+signature_type = 1
+# Adresse de votre profil Polymarket (obligatoire pour types 1/2).
+# Peut aussi venir de l'env POLY_FUNDER_ADDRESS.
+# funder_address = "0x…"
+# Ticks supplémentaires ajoutés au prix limite pour fiabiliser le FOK.
+cross_ticks = 1
+# Garde-fou : refuse tout ordre au-delà de ce notionnel (USDC).
+max_order_usdc = 25.0
+
+[data]
+ledger_path = "data/ledger.jsonl"
+mark_interval_s = 60
