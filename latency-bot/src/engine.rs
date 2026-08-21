@@ -614,6 +614,9 @@ impl Engine {
             entries: 0,
             tradable,
         });
+        // Fair values are strike-relative: never let anchored deltas span two
+        // different windows.
+        self.fair_hist.clear();
     }
 
     // -- signal evaluation -------------------------------------------------
