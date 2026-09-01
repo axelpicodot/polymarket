@@ -1,0 +1,42 @@
+# Example policy. Files in POLICY_DIR are loaded at boot; editing one and
+# restarting publishes a new version — it never rewrites the version that past
+# decisions refer to.
+version: 1
+agent_id: trading-bot-01
+chain_id: 8453
+wallet_address: "0x1111111111111111111111111111111111111111"
+
+limits:
+  per_transaction_usd: 50
+  per_hour_usd: 100
+  per_day_usd: 500
+
+allowlists:
+  # Addresses that may receive funds. Present but empty means "nobody".
+  recipients:
+    - "0x2222222222222222222222222222222222222222"
+  # Contracts whose code may run on the agent's behalf.
+  contracts:
+    - "0x2626664c2603336E57B271c5C0b26F421741e481" # Uniswap Universal Router (Base)
+  tokens:
+    - "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" # USDC (Base)
+    - "0x4200000000000000000000000000000000000006" # WETH (Base)
+
+denylists:
+  recipients: []
+  contracts: []
+
+approvals:
+  block_unlimited: true
+  max_approval_usd: 100
+
+behaviour:
+  block_on_simulation_failure: true
+  block_unknown_contracts: true
+  escalate_first_interaction: true
+  escalate_net_outflow: true
+
+escalation:
+  webhook: "https://example.com/agent-guard/escalations"
+  timeout_seconds: 300
+  on_timeout: block

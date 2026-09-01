@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: guard
+      POSTGRES_PASSWORD: guard
+      POSTGRES_DB: agent_guard
+    ports:
+      - "5432:5432"
+    volumes:
+      - guard-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guard -d agent_guard"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    # --base-fee 0 lets the simulator run transactions without funding gas,
+    # while a value transfer still needs a real balance.
+    entrypoint:
+      - anvil
+      - --fork-url
+      - ${FORK_RPC_URL:-https://mainnet.base.org}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8545"
+      - --base-fee
+      - "0"
+      - --gas-price
+      - "0"
+      - --silent
+    ports:
+      - "8545:8545"
+
+  api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+      anvil:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://guard:guard@db:5432/agent_guard
+      ANVIL_RPC_URL: http://anvil:8545
+      POLICY_DIR: /app/packages/api/policies
+      CHAIN_ID: "8453"
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+
+volumes:
+  guard-db:

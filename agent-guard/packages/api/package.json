@@ -1,0 +1,31 @@
+{
+  "name": "@agent-guard/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent Guard decision API.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "migrate": "tsx src/db/migrate-cli.ts",
+    "key:create": "tsx src/cli/create-key.ts"
+  },
+  "dependencies": {
+    "@agent-guard/core": "workspace:*",
+    "@agent-guard/simulator": "workspace:*",
+    "@fastify/rate-limit": "^10.2.0",
+    "@node-rs/argon2": "^2.0.0",
+    "drizzle-orm": "^0.38.0",
+    "fastify": "^5.2.0",
+    "postgres": "^3.4.5",
+    "yaml": "^2.6.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  }
+}
