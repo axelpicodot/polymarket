@@ -1,0 +1,21 @@
+{
+  "name": "@agent-guard/sdk",
+  "version": "0.1.0",
+  "description": "Client for Agent Guard: check a transaction before you sign it.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "license": "MIT",
+  "keywords": ["ethereum", "agent", "guardrail", "policy", "viem"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "@agent-guard/core": "workspace:*"
+  }
+}

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
+import { sql } from 'drizzle-orm';
 import type { SimulationResult, UnsignedTx } from '@agent-guard/core';
 import { MockSimulator } from '@agent-guard/simulator';
 import {
@@ -70,6 +71,8 @@ export interface TestHarness {
   server: GuardServer;
   /** app.inject with a return type the tests can actually use */
   request(options: InjectOptions): Promise<LightMyRequestResponse>;
+  /** the escalation opened for a decision, if any */
+  escalationIdFor(decisionId: string): Promise<string | null>;
   db: Database;
   simulator: MockSimulator;
   apiKey: string;
@@ -121,6 +124,12 @@ export async function createHarness(options: HarnessOptions = {}): Promise<TestH
   return {
     server,
     request: (options) => server.app.inject(options) as unknown as Promise<LightMyRequestResponse>,
+    escalationIdFor: async (decisionId) => {
+      const rows = await handle.db.execute<{ id: string }>(
+        sql`SELECT id FROM escalations WHERE decision_id = ${decisionId}::uuid`,
+      );
+      return rows[0]?.id ?? null;
+    },
     db: handle.db,
     simulator,
     apiKey: issued.key,
