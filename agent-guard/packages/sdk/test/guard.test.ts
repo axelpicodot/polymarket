@@ -180,7 +180,7 @@ describe('assertAllowed', () => {
   it('throws when onEscalation refuses', async () => {
     const guard = guardWith(
       (async () => jsonResponse(evaluateBody({ verdict: 'escalate', escalation_id: 'esc-1' }))) as unknown as typeof fetch,
-      { onEscalation: async () => 'block' },
+      { onEscalation: async (): Promise<'block'> => 'block' },
     );
     await expect(guard.assertAllowed(tx)).rejects.toThrow(GuardEscalationDeniedError);
   });

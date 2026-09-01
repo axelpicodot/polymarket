@@ -29,7 +29,7 @@ const envSchema = z.object({
   /** single YAML policy file, alternative to POLICY_DIR */
   POLICY_FILE: z.string().optional(),
   /** account that owns bootstrapped agents */
-  BOOTSTRAP_ACCOUNT_EMAIL: z.string().email().default('owner@localhost'),
+  BOOTSTRAP_ACCOUNT_EMAIL: z.string().email().default('owner@agent-guard.local'),
 
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),

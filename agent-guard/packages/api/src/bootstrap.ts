@@ -39,9 +39,27 @@ async function collectFiles(options: BootstrapOptions): Promise<string[]> {
   return files;
 }
 
-/** Deep value comparison over two validated policy documents. */
-function sameDocument(a: Policy, b: Policy): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+/** Stable serialisation: key order must not decide whether a policy changed. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Deep value comparison over two validated policy documents.
+ *
+ * The stored document comes back from JSONB, which does not preserve key
+ * order. Comparing raw JSON text would publish a fresh version on every boot
+ * and bury the real changes in noise.
+ */
+export function sameDocument(a: Policy, b: Policy): boolean {
+  return canonical(a) === canonical(b);
 }
 
 export async function bootstrapPolicies(db: Database, options: BootstrapOptions): Promise<BootstrapResult> {

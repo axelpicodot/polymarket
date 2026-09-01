@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AGENT_WALLET, ALICE, createHarness, hasDatabase, type TestHarness } from './helpers/server.js';
+import { AGENT_WALLET, ALICE, POLICY_YAML, createHarness, hasDatabase, type TestHarness } from './helpers/server.js';
 
 const YAML_POLICY = `
 version: 1
@@ -156,6 +156,59 @@ describe.skipIf(!hasDatabase)('policy routes', () => {
       expect(res.json().versions).toHaveLength(1);
     } finally {
       await again.close();
+    }
+  });
+});
+
+describe.skipIf(!hasDatabase)('policy bootstrap from disk', () => {
+  it('does not publish a new version when the file has not changed', async () => {
+    const h = await createHarness();
+    try {
+      const { mkdtemp, writeFile } = await import('node:fs/promises');
+      const { tmpdir } = await import('node:os');
+      const path = await import('node:path');
+      const { bootstrapPolicies } = await import('../src/index.js');
+
+      const dir = await mkdtemp(path.join(tmpdir(), 'guard-rebootstrap-'));
+      const file = path.join(dir, 'policy.yaml');
+      await writeFile(file, POLICY_YAML, 'utf8');
+
+      // The document that is already active came back through JSONB, whose key
+      // order is not the authoring order. Re-loading the same file must be a
+      // no-op anyway.
+      const first = await bootstrapPolicies(h.db, { policyFile: file, accountEmail: h.accountEmail });
+      expect(first.loaded[0]?.changed).toBe(false);
+
+      const second = await bootstrapPolicies(h.db, { policyFile: file, accountEmail: h.accountEmail });
+      expect(second.loaded[0]?.changed).toBe(false);
+
+      const view = await h.request({
+        method: 'GET',
+        url: '/v1/policies/trading-bot-01',
+        headers: { authorization: `Bearer ${h.apiKey}` },
+      });
+      expect(view.json().versions).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('publishes a new version when the file really changed', async () => {
+    const h = await createHarness();
+    try {
+      const { mkdtemp, writeFile } = await import('node:fs/promises');
+      const { tmpdir } = await import('node:os');
+      const path = await import('node:path');
+      const { bootstrapPolicies } = await import('../src/index.js');
+
+      const dir = await mkdtemp(path.join(tmpdir(), 'guard-rebootstrap-'));
+      const file = path.join(dir, 'policy.yaml');
+      await writeFile(file, POLICY_YAML.replace('per_transaction_usd: 100', 'per_transaction_usd: 42'), 'utf8');
+
+      const result = await bootstrapPolicies(h.db, { policyFile: file, accountEmail: h.accountEmail });
+      expect(result.loaded[0]).toMatchObject({ changed: true, version: 2 });
+    } finally {
+      await h.close();
     }
   });
 });

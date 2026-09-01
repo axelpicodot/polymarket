@@ -5,7 +5,14 @@
  * Note the order. Nothing about the policy is applied before the simulation has
  * said what the transaction actually does.
  */
-import { deriveFacts, evaluate, type Address, type Decision, type UnsignedTx } from '@agent-guard/core';
+import {
+  deriveFacts,
+  evaluate,
+  type Address,
+  type Decision,
+  type SimulationResult,
+  type UnsignedTx,
+} from '@agent-guard/core';
 import type { Simulator } from '@agent-guard/simulator';
 import type { Database } from '../db/client.js';
 import { findAgent } from './agents.js';
@@ -43,8 +50,8 @@ export type EvaluateOutcome =
   | { ok: false; status: number; code: string; message: string };
 
 /** Every address this transaction puts the wallet in contact with. */
-export function candidateAddresses(tx: UnsignedTx, decision: Decision): Address[] {
-  const facts = deriveFacts(tx, decision.simulation);
+export function candidateAddresses(tx: UnsignedTx, simulation: SimulationResult): Address[] {
+  const facts = deriveFacts(tx, simulation);
   return [
     ...new Set<Address>([
       tx.to.toLowerCase() as Address,
@@ -106,12 +113,7 @@ export async function evaluateTransaction(
     agentUuid: agent.id,
     chainId: agent.chainId,
     now,
-    candidates: [
-      tx.to.toLowerCase() as Address,
-      ...facts.outflowRecipients,
-      ...facts.contracts,
-      ...facts.grantedApprovals.map((a) => a.spender.toLowerCase() as Address),
-    ],
+    candidates: candidateAddresses(tx, simulation),
   });
 
   const decision = evaluate(tx, simulation, policy, spendState);

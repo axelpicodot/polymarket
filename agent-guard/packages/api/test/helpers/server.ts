@@ -77,6 +77,7 @@ export interface TestHarness {
   simulator: MockSimulator;
   apiKey: string;
   accountId: string;
+  accountEmail: string;
   /** the clock the server and every service read */
   setNow(date: Date): void;
   now(): Date;
@@ -134,6 +135,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<TestH
     simulator,
     apiKey: issued.key,
     accountId,
+    accountEmail,
     setNow: (date) => {
       current = date;
     },
