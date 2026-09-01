@@ -166,17 +166,23 @@ describe.skipIf(!hasDatabase)('escalations', () => {
 
   it('does not expose an escalation to another account', async () => {
     const result = await escalate();
-    const other = await createHarness();
-    try {
-      const res = await other.request({
-        method: 'GET',
-        url: `/v1/escalations/${result.escalation_id}`,
-        headers: { authorization: `Bearer ${other.apiKey}` },
-      });
-      expect(res.statusCode).toBe(404);
-    } finally {
-      await other.close();
-    }
+    const other = await h.addAccount();
+
+    const res = await h.request({
+      method: 'GET',
+      url: `/v1/escalations/${result.escalation_id}`,
+      headers: { authorization: `Bearer ${other.apiKey}` },
+    });
+    expect(res.statusCode).toBe(404);
+
+    // And it cannot be answered from the wrong account either.
+    const answered = await h.request({
+      method: 'POST',
+      url: `/v1/escalations/${result.escalation_id}/approve`,
+      headers: { authorization: `Bearer ${other.apiKey}` },
+      payload: { resolved_by: 'intruder@example.com' },
+    });
+    expect(answered.statusCode).toBe(404);
   });
 
   it('an escalated transaction does not count toward the rolling spend', async () => {

@@ -1,10 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerDeps } from '../server.js';
 import { conflict, notFound, unauthorized } from '../errors.js';
-import { resolveEscalationBodySchema, uuidSchema } from '../schemas.js';
+import { listEscalationsQuerySchema, resolveEscalationBodySchema, uuidSchema } from '../schemas.js';
 import { findAgentById } from '../services/agents.js';
 import { getDecision } from '../services/decisions.js';
-import { effectiveVerdict, getEscalation, resolveEscalation } from '../services/escalations.js';
+import {
+  effectiveVerdict,
+  getEscalation,
+  listEscalations,
+  resolveEscalation,
+} from '../services/escalations.js';
 
 export function registerEscalationRoutes(app: FastifyInstance, deps: ServerDeps): void {
   const clock = () => (deps.clock ?? (() => new Date()))();
@@ -64,6 +69,30 @@ export function registerEscalationRoutes(app: FastifyInstance, deps: ServerDeps)
   app.post<{ Params: { id: string } }>('/v1/escalations/:id/reject', (req, reply) =>
     resolve(req, reply, 'rejected'),
   );
+
+  app.get('/v1/escalations', async (req, reply) => {
+    if (!req.auth) throw unauthorized();
+    const query = listEscalationsQuerySchema.parse(req.query ?? {});
+
+    const rows = await listEscalations(deps.db, req.auth.accountId, query.status, query.limit);
+    return reply.send({
+      items: rows.map((e) => ({
+        escalation_id: e.id,
+        decision_id: e.decisionId,
+        agent_id: e.agentId,
+        status: e.status,
+        verdict: effectiveVerdict(e),
+        declared_intent: e.declaredIntent,
+        usd_value: e.usdValue === null ? null : Number(e.usdValue),
+        violations: e.violations,
+        expires_at: e.expiresAt.toISOString(),
+        on_timeout: e.onTimeout,
+        created_at: e.createdAt.toISOString(),
+        resolved_by: e.resolvedBy,
+        resolved_at: e.resolvedAt?.toISOString() ?? null,
+      })),
+    });
+  });
 
   app.get<{ Params: { id: string } }>('/v1/escalations/:id', async (req, reply) => {
     if (!req.auth) throw unauthorized();

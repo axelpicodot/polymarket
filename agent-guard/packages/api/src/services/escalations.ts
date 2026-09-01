@@ -3,7 +3,7 @@
  * default that is chosen by the policy rather than by whoever is on call.
  */
 import { createHmac, randomUUID } from 'node:crypto';
-import { and, eq, lt } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import type { Decision, Policy } from '@agent-guard/core';
 import type { Database } from '../db/client.js';
 import { escalations, type EscalationStatus } from '../db/schema.js';
@@ -165,4 +165,64 @@ export async function dispatchWebhook(options: WebhookDispatchOptions): Promise<
     if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, 2 ** attempt * 250));
   }
   return false;
+}
+
+export interface PendingEscalation extends EscalationRow {
+  agentId: string;
+  verdictSoFar: string;
+  declaredIntent: string | null;
+  usdValue: string | null;
+  violations: Decision['violations'];
+}
+
+/**
+ * The queue a reviewer works from: open escalations, oldest deadline first,
+ * with enough of the decision attached to answer without a second round trip.
+ */
+export async function listEscalations(
+  db: Database,
+  accountId: string,
+  status: EscalationStatus | 'all' = 'pending',
+  limit = 50,
+): Promise<PendingEscalation[]> {
+  const rows = await db.execute<{
+    id: string;
+    decision_id: string;
+    status: EscalationStatus;
+    resolved_by: string | null;
+    resolved_at: string | null;
+    expires_at: string;
+    on_timeout: 'block' | 'allow';
+    created_at: string;
+    agent_id: string;
+    verdict: string;
+    declared_intent: string | null;
+    usd_value: string | null;
+    violations: Decision['violations'];
+  }>(sql`
+    SELECT e.*, a.agent_id, d.verdict, d.declared_intent, d.usd_value, d.violations
+      FROM escalations e
+      JOIN decisions d ON d.id = e.decision_id
+      JOIN agents a ON a.id = d.agent_id
+     WHERE a.account_id = ${accountId}::uuid
+       AND (${status === 'all'} OR e.status = ${status})
+     ORDER BY e.expires_at ASC
+     LIMIT ${limit}
+  `);
+
+  return rows.map((r) => ({
+    id: r.id,
+    decisionId: r.decision_id,
+    status: r.status,
+    resolvedBy: r.resolved_by,
+    resolvedAt: r.resolved_at ? new Date(r.resolved_at) : null,
+    expiresAt: new Date(r.expires_at),
+    onTimeout: r.on_timeout,
+    createdAt: new Date(r.created_at),
+    agentId: r.agent_id,
+    verdictSoFar: r.verdict,
+    declaredIntent: r.declared_intent,
+    usdValue: r.usd_value,
+    violations: r.violations ?? [],
+  }));
 }

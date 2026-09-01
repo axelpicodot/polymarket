@@ -106,17 +106,16 @@ describe.skipIf(!hasDatabase)('decision journal', () => {
 
   it('does not serve a decision belonging to another account', async () => {
     const created = await evaluateOnce('pay Alice');
-    const other = await createHarness();
-    try {
-      const res = await other.request({
-        method: 'GET',
-        url: `/v1/decisions/${created.decision_id}`,
-        headers: { authorization: `Bearer ${other.apiKey}` },
-      });
-      expect(res.statusCode).toBe(404);
-    } finally {
-      await other.close();
-    }
+    // Same database, different account: the decision really is there, and the
+    // answer must still be 404 rather than a confirmation that it exists.
+    const other = await h.addAccount();
+
+    const res = await h.request({
+      method: 'GET',
+      url: `/v1/decisions/${created.decision_id}`,
+      headers: { authorization: `Bearer ${other.apiKey}` },
+    });
+    expect(res.statusCode).toBe(404);
   });
 
   it('404s for an agent that is not on this account', async () => {

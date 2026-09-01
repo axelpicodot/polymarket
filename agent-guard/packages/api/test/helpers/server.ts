@@ -73,6 +73,12 @@ export interface TestHarness {
   request(options: InjectOptions): Promise<LightMyRequestResponse>;
   /** the escalation opened for a decision, if any */
   escalationIdFor(decisionId: string): Promise<string | null>;
+  /**
+   * A second account with its own key, in the SAME database. Calling
+   * createHarness again would reset the schema and delete this one's data,
+   * which makes an isolation assertion pass for the wrong reason.
+   */
+  addAccount(label?: string): Promise<{ accountId: string; apiKey: string; email: string }>;
   db: Database;
   simulator: MockSimulator;
   apiKey: string;
@@ -125,6 +131,12 @@ export async function createHarness(options: HarnessOptions = {}): Promise<TestH
   return {
     server,
     request: (options) => server.app.inject(options) as unknown as Promise<LightMyRequestResponse>,
+    addAccount: async (label = 'second') => {
+      const email = `other-${randomUUID()}@example.test`;
+      const otherAccountId = await ensureAccount(handle.db, email);
+      const otherKey = await issueApiKey(handle.db, otherAccountId, label);
+      return { accountId: otherAccountId, apiKey: otherKey.key, email };
+    },
     escalationIdFor: async (decisionId) => {
       const rows = await handle.db.execute<{ id: string }>(
         sql`SELECT id FROM escalations WHERE decision_id = ${decisionId}::uuid`,

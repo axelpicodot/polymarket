@@ -17,6 +17,8 @@ import { registerDecisionRoutes } from './routes/decisions.js';
 import { registerPolicyRoutes } from './routes/policies.js';
 import { registerEscalationRoutes } from './routes/escalations.js';
 import { registerHealthRoute } from './routes/health.js';
+import { registerAgentRoutes } from './routes/agents.js';
+import { registerKeyRoutes } from './routes/keys.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -126,6 +128,8 @@ export async function buildServer(deps: ServerDeps): Promise<GuardServer> {
   registerDecisionRoutes(app, deps);
   registerPolicyRoutes(app, deps);
   registerEscalationRoutes(app, deps);
+  registerAgentRoutes(app, deps);
+  registerKeyRoutes(app, deps);
 
   return {
     app,

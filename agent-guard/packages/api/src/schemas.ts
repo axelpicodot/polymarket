@@ -58,6 +58,11 @@ export const createPolicyBodySchema = z
     message: 'provide exactly one of "yaml" or "document"',
   });
 
+export const listEscalationsQuerySchema = z.object({
+  status: z.enum(['pending', 'approved', 'rejected', 'expired', 'all']).default('pending'),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
 export const resolveEscalationBodySchema = z.object({
   resolved_by: z.string().min(1).max(200),
   reason: z.string().max(2_000).optional(),

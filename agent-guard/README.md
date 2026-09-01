@@ -37,6 +37,9 @@ agent-guard/
     simulator/    Simulator interface, Anvil fork implementation, pricing
     api/          Fastify server, PostgreSQL persistence
     sdk/          @agent-guard/sdk — the published client
+  apps/
+    dashboard/    Next.js operator console
+  demo/           end-to-end demonstration
   bench/          latency budget
   docker-compose.yml
 ```
@@ -324,10 +327,26 @@ separately and why the timeout around it is hard.
 
 ---
 
+## Console opérateur
+
+`apps/dashboard` — Next.js. Built at step 6, when the absence of an interface
+became the thing in the way.
+
+```bash
+GUARD_API_URL=http://127.0.0.1:3000 GUARD_API_KEY=agk_… pnpm dashboard
+```
+
+Journal of decisions, a forensic view of any one of them, the escalation queue
+with approve and reject, a YAML policy editor that publishes versions, and API
+key management. Every page is a server component and every mutation a server
+action: the API key stays in the dashboard process and never reaches a browser.
+
+It is a single-account console with no authentication of its own — put it behind
+yours.
+
+See `apps/dashboard/README.md`.
+
 ## Deliberately absent
 
-- **The dashboard.** The specification says to build it only once someone is
-  actually held back by the lack of an interface. YAML on disk and the decision
-  routes cover it until then.
-- **Broadcasting.** The guard answers and stops. Whoever holds the key decides
-  what to do with the answer.
+**Broadcasting.** The guard answers and stops. Whoever holds the key decides
+what to do with the answer.
