@@ -64,6 +64,20 @@ pnpm --filter @agent-guard/api run key:create -- --email you@example.com
 POLICY_DIR=./packages/api/policies pnpm --filter @agent-guard/api run dev
 ```
 
+`docker compose` brings its own Anvil. To run one directly instead, install
+Foundry (`curl -L https://foundry.paradigm.xyz | bash && foundryup`) and start
+it with the flags the simulator expects — free gas, so the guard observes what
+a transaction does rather than whether the agent can pay for it, while a value
+transfer still needs real funds:
+
+```bash
+anvil --fork-url https://mainnet.base.org --base-fee 0 --gas-price 0 --silent
+```
+
+Without a fork, `SIMULATOR=mock` starts the API with a simulator that reports
+an empty successful execution — enough to exercise the API, never enough to
+trust a verdict.
+
 ```bash
 curl -s localhost:3000/v1/evaluate \
   -H "Authorization: Bearer $GUARD_API_KEY" \
@@ -155,7 +169,18 @@ per agent. Every decision names the version that produced it.
 every simulator it uses is wrapped in a hard deadline.
 
 `AnvilSimulator` takes an `evm_snapshot`, impersonates the sender, executes the
-transaction on the fork, and rolls back. From the result it extracts:
+transaction on the fork, and rolls back. Simulations are serialised: snapshot
+and revert are node-wide, so two at once would see each other's state and one's
+revert would erase the other's transaction.
+
+The sender must be an externally owned account. Anvil accepts a transaction
+from an address holding code, returns a hash, then drops it and mines an empty
+block — so the simulator checks first and answers "unknown" rather than waiting
+for a receipt that never comes. A contract account is not the sender of its own
+transactions anyway; the owner EOA or the bundler is, and that is the
+transaction to evaluate.
+
+From the result it extracts:
 
 - ERC-20 / ERC-721 / ERC-1155 transfers and ERC-20 / Permit2 allowances, decoded
   from the receipt logs;
@@ -275,41 +300,18 @@ GUARD_FORK_RPC_URL=https://mainnet.base.org pnpm test   # + the Anvil fork suite
   trigger, escalation lifecycle, webhook signature, threat feed.
 - **End to end** — the SDK over HTTP to the server to the engine to Postgres.
 
-### What is not verified here
+### Running the fork suite
 
-The Anvil fork suite (`packages/simulator/test/fork.test.ts`) is written but has
-never run: this build environment has no Foundry binary and no way to fetch one.
-It is skipped unless `GUARD_FORK_RPC_URL` is set and `anvil` is on the PATH.
-Everything the fork suite would exercise on the decoding side is covered by the
-real Base receipts above; what remains unproven is the Anvil transport itself —
-snapshot/revert, impersonation, and `debug_traceTransaction` shape.
-
----
-
-## Démonstration
+It needs Foundry and an upstream RPC:
 
 ```bash
-docker compose up -d db        # ou un PostgreSQL local
-pnpm demo
+GUARD_FORK_RPC_URL=https://mainnet.base.org pnpm vitest run packages/simulator
 ```
 
-`pnpm demo` boots the real server on an ephemeral port, mints an API key, and
-drives it through the SDK over HTTP. Two parts:
-
-1. **Three transactions that really happened on Base**, replayed from their
-   committed receipts, with token metadata read live off the chain and prices
-   from the live feed. A $614 USDC transfer against a $100 cap; a real unlimited
-   approval to Permit2 that moves nothing and exposes everything; a seven-hop
-   Universal Router swap through pools nobody allowlisted.
-2. **The six attack scenarios**, scripted.
-
-It ends by printing the journal and trying to rewrite a decision, so you can
-watch the database refuse.
-
-One honest caveat the demo prints itself: a receipt carries logs, not a trace,
-so the replayed simulations have no native transfers and no delegatecall
-targets. `AnvilSimulator` would mark such a result `incomplete`; the demo
-replays it as-is to show the engine working.
+The suite starts its own Anvil, forks Base, discovers a funded externally
+owned account from recent transfer logs, and drives real transactions through
+`AnvilSimulator` — a transfer, an unlimited approval, a revert, three
+concurrent simulations, and a full guard decision.
 
 ## Latency
 
@@ -317,13 +319,17 @@ Measured on this machine with `pnpm bench`:
 
 | stage | p50 | p95 | p99 |
 |---|---|---|---|
-| rules engine (pure, 10 rules, 7 movements) | 0.004 ms | 0.007 ms | 0.022 ms |
-| API round trip, scripted simulator | 14.8 ms | 17.4 ms | 21.9 ms |
-| simulation (Anvil fork) | not measured here — no Foundry available |
+| rules engine (pure, 10 rules, 7 movements) | 0.004 ms | 0.008 ms | 0.023 ms |
+| API round trip, scripted simulator | 15.6 ms | 18.9 ms | 30.2 ms |
+| simulation on an Anvil fork of Base | 75.8 ms | 97.2 ms | 139.4 ms |
 
 The engine is free. The API round trip is Postgres: two reads and one append per
-decision. Simulation dominates the real budget, which is why it is measured
-separately and why the timeout around it is hard.
+decision. Simulation dominates, five times over — one snapshot, one impersonated
+send, one mined block, one call trace, one revert — which is why it is measured
+separately and why the timeout around it is hard. The default
+`SIMULATION_TIMEOUT_MS` of 3000 ms leaves a wide margin over the p99 measured
+here; the fork was pointed at a public RPC, and a local archive node cuts the
+upstream state fetches out of that number.
 
 ---
 

@@ -18,6 +18,7 @@ const USDC: Address = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const RECIPIENT: Address = '0x00000000000000000000000000000000000f00d5';
 const SPENDER: Address = '0x00000000000000000000000000000000000badd1';
+const ZERO_ADDRESS: Address = '0x0000000000000000000000000000000000000000';
 
 const erc20 = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',
@@ -58,21 +59,36 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
  */
 async function findHolder(url: string): Promise<{ holder: Address; balance: bigint }> {
   const head = await rpc<string>(url, 'eth_blockNumber', []);
-  for (let back = 0; back < 12; back++) {
+
+  for (let back = 0; back < 25; back++) {
     const block = `0x${(BigInt(head) - BigInt(back)).toString(16)}`;
     const logs = await rpc<Array<{ topics: string[] }>>(url, 'eth_getLogs', [
       { fromBlock: block, toBlock: block, address: USDC, topics: [TRANSFER_TOPIC] },
     ]);
+
     for (const entry of logs) {
-      const to = `0x${entry.topics[2]?.slice(26)}` as Address;
-      const balance = await rpc<string>(url, 'eth_call', [
-        { to: USDC, data: encodeFunctionData({ abi: erc20, functionName: 'balanceOf', args: [to] }) },
-        'latest',
-      ]);
-      if (BigInt(balance) > 1_000_000n) return { holder: to, balance: BigInt(balance) };
+      // Both sides of every transfer are candidates; most recipients of a USDC
+      // transfer are pools and routers.
+      for (const topic of [entry.topics[1], entry.topics[2]]) {
+        if (!topic) continue;
+        const candidate = `0x${topic.slice(26)}` as Address;
+        if (candidate === ZERO_ADDRESS) continue;
+
+        // Must be an externally owned account: a contract cannot be the sender
+        // of an EVM transaction, and the simulator refuses those outright.
+        const code = await rpc<string>(url, 'eth_getCode', [candidate, 'latest']);
+        if (code !== '0x') continue;
+
+        const balance = await rpc<string>(url, 'eth_call', [
+          { to: USDC, data: encodeFunctionData({ abi: erc20, functionName: 'balanceOf', args: [candidate] }) },
+          'latest',
+        ]);
+        if (BigInt(balance) > 1_000_000n) return { holder: candidate, balance: BigInt(balance) };
+      }
     }
   }
-  throw new Error('no funded USDC holder found in the last blocks');
+
+  throw new Error('no funded externally owned USDC holder found in the last blocks');
 }
 
 describe.skipIf(!enabled)('AnvilSimulator against a Base fork', () => {
@@ -186,6 +202,17 @@ describe.skipIf(!enabled)('AnvilSimulator against a Base fork', () => {
     expect(a?.movements[0]?.amount).toBe((balance / 4n).toString());
     expect(b?.movements[0]?.to).toBe(SPENDER.toLowerCase());
     expect(c?.movements[0]?.amount).toBe((balance / 16n).toString());
+  });
+
+  it('refuses a sender that holds contract code, instead of waiting for a receipt that never comes', async () => {
+    // Anvil accepts such a transaction, returns a hash, then drops it and mines
+    // an empty block. Answering "unknown" beats hanging until the deadline.
+    const fromContract = await simulator.simulate({
+      ...tx(USDC, encodeFunctionData({ abi: erc20, functionName: 'transfer', args: [RECIPIENT, 1n] })),
+      from: USDC, // the USDC proxy itself: definitely has code
+    });
+    expect(fromContract.incomplete).toBe(true);
+    expect(fromContract.revertReason).toContain('contract code');
   });
 
   it('refuses a transaction aimed at another chain', async () => {

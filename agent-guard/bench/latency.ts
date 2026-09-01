@@ -19,6 +19,8 @@ const ALICE = '0x2222222222222222222222222222222222222222';
 const ROUTER = '0x4444444444444444444444444444444444444444';
 const USDC = '0x5555555555555555555555555555555555555555';
 const WETH = '0x6666666666666666666666666666666666666666';
+// Real Base addresses, used only by the fork stage.
+const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 
 function percentiles(samples: number[]): { p50: number; p95: number; p99: number; max: number } {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -157,30 +159,46 @@ if (!databaseUrl) {
 }
 
 // ---------------------------------------------------------------- stage 3
-const forkRpc = process.env.GUARD_FORK_RPC_URL;
 const anvilRpc = process.env.GUARD_ANVIL_RPC_URL;
 if (!anvilRpc) {
-  console.log(
-    `\nSet GUARD_ANVIL_RPC_URL to a running Anvil fork to measure simulation,${
-      forkRpc ? '' : ' the stage that dominates the budget.'
-    }`,
-  );
+  console.log('\nSet GUARD_ANVIL_RPC_URL to a running Anvil fork to measure simulation, the stage that dominates.');
 } else {
-  const { AnvilSimulator, StaticPriceOracle } = await import('../packages/simulator/src/index.js');
+  const { AnvilSimulator, CachedPriceOracle, StaticPriceOracle } = await import('../packages/simulator/src/index.js');
+  const chainId = Number(process.env.CHAIN_ID ?? 8453);
+
   const simulator = new AnvilSimulator({
     rpcUrl: anvilRpc,
-    chainId: Number(process.env.CHAIN_ID ?? 8453),
-    prices: new StaticPriceOracle({ [USDC]: 1 }),
+    chainId,
+    prices: new CachedPriceOracle(new StaticPriceOracle({ [USDC_BASE]: 1, native: 3000 }), 60_000),
   });
 
-  const probe: UnsignedTx = { chainId: 8453, from: AGENT, to: USDC, value: '0', data: '0x' };
-  for (let i = 0; i < 5; i++) await simulator.simulate(probe);
+  // An approve: it always succeeds regardless of balance, emits one log, and
+  // exercises the whole path — send, mine, receipt, call trace, decode, token
+  // metadata, pricing. A probe that reverts would measure the short path only.
+  const probe: UnsignedTx = {
+    chainId,
+    from: AGENT,
+    to: USDC_BASE,
+    value: '0',
+    data: ('0x095ea7b3' +
+      ROUTER.slice(2).padStart(64, '0') +
+      (10n ** 8n).toString(16).padStart(64, '0')) as `0x${string}`,
+  };
 
-  const simSamples: number[] = [];
-  for (let i = 0; i < 50; i++) {
-    const start = performance.now();
-    await simulator.simulate(probe);
-    simSamples.push(performance.now() - start);
+  const warm = await simulator.simulate(probe);
+  if (!warm.success || warm.approvals.length !== 1) {
+    console.log(`\nsimulation probe did not behave as expected: ${JSON.stringify(warm).slice(0, 200)}`);
+  } else {
+    for (let i = 0; i < 4; i++) await simulator.simulate(probe);
+
+    const simSamples: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      const start = performance.now();
+      const result = await simulator.simulate(probe);
+      simSamples.push(performance.now() - start);
+      if (!result.success) throw new Error('simulation failed mid-benchmark');
+    }
+    report('simulation (Anvil fork)', simSamples);
+    console.log('  one snapshot, one impersonated send, one mined block, one call trace, one revert');
   }
-  report('simulation (Anvil fork)', simSamples);
 }

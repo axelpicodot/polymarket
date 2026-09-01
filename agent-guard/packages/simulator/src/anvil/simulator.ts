@@ -33,6 +33,8 @@ export interface AnvilSimulatorOptions {
   nativeSymbol?: string;
   /** gas limit used when the caller does not provide one */
   defaultGas?: bigint;
+  /** how long to wait for the node to mine the simulated transaction */
+  receiptTimeoutMs?: number;
 }
 
 type AnvilClient = ReturnType<typeof createAnvilClient>;
@@ -49,6 +51,7 @@ export class AnvilSimulator implements Simulator {
   private readonly metadata: TokenMetadataResolver;
   private readonly nativeSymbol: string;
   private readonly defaultGas: bigint;
+  private readonly receiptTimeoutMs: number;
   /** snapshot/revert is node-wide, so simulations cannot overlap */
   private readonly lock = new Mutex();
 
@@ -60,6 +63,7 @@ export class AnvilSimulator implements Simulator {
       options.metadata ??
       new OnChainTokenMetadataResolver(this.client as unknown as PublicClient, this.nativeSymbol);
     this.defaultGas = options.defaultGas ?? 10_000_000n;
+    this.receiptTimeoutMs = options.receiptTimeoutMs ?? 15_000;
   }
 
   async simulate(tx: UnsignedTx): Promise<SimulationResult> {
@@ -77,6 +81,19 @@ export class AnvilSimulator implements Simulator {
     let snapshotId: Hex | undefined;
 
     try {
+      // Anvil accepts eth_sendTransaction from an account that has code, hands
+      // back a hash, then silently drops the transaction and mines an empty
+      // block — the caller would wait for a receipt that never arrives. A
+      // smart-contract wallet does not send its own transactions anyway; the
+      // bundler or owner EOA does, and that is the transaction to evaluate.
+      const senderCode = await this.client.getCode({ address: from });
+      if (senderCode && senderCode !== '0x') {
+        return incompleteResult(
+          `cannot simulate a transaction sent from ${from}: the address holds contract code, ` +
+            'and a contract account cannot be the sender of an EVM transaction',
+        );
+      }
+
       snapshotId = await this.client.snapshot();
       // Free gas: the point is to observe the effect of the call, not to model
       // the agent's ability to pay for it. Value transfers still need funds.
@@ -95,7 +112,17 @@ export class AnvilSimulator implements Simulator {
         };
       }
 
-      const receipt = await this.client.waitForTransactionReceipt({ hash: outcome.hash });
+      // Bounded: a transaction the node accepted but never mines must not turn
+      // into an unbounded wait. The API wraps every simulator in a deadline,
+      // but the simulator has to be safe to use on its own too.
+      const receipt = await this.client
+        .waitForTransactionReceipt({ hash: outcome.hash, timeout: this.receiptTimeoutMs })
+        .catch(() => null);
+      if (!receipt) {
+        return incompleteResult(
+          `transaction ${outcome.hash} was accepted by the node but never mined within ${this.receiptTimeoutMs}ms`,
+        );
+      }
       const decoded = decodeLogs(receipt.logs);
 
       const trace = await this.trace(outcome.hash);
