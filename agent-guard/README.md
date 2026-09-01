@@ -283,6 +283,31 @@ snapshot/revert, impersonation, and `debug_traceTransaction` shape.
 
 ---
 
+## Démonstration
+
+```bash
+docker compose up -d db        # ou un PostgreSQL local
+pnpm demo
+```
+
+`pnpm demo` boots the real server on an ephemeral port, mints an API key, and
+drives it through the SDK over HTTP. Two parts:
+
+1. **Three transactions that really happened on Base**, replayed from their
+   committed receipts, with token metadata read live off the chain and prices
+   from the live feed. A $614 USDC transfer against a $100 cap; a real unlimited
+   approval to Permit2 that moves nothing and exposes everything; a seven-hop
+   Universal Router swap through pools nobody allowlisted.
+2. **The six attack scenarios**, scripted.
+
+It ends by printing the journal and trying to rewrite a decision, so you can
+watch the database refuse.
+
+One honest caveat the demo prints itself: a receipt carries logs, not a trace,
+so the replayed simulations have no native transfers and no delegatecall
+targets. `AnvilSimulator` would mark such a result `incomplete`; the demo
+replays it as-is to show the engine working.
+
 ## Latency
 
 Measured on this machine with `pnpm bench`:

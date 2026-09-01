@@ -1,4 +1,4 @@
-import { hexToString, parseAbi, type Address, type PublicClient } from 'viem';
+import { createPublicClient, hexToString, http, parseAbi, type Address, type PublicClient } from 'viem';
 import type { AssetRef } from '@agent-guard/core';
 import type { TokenMetadata, TokenMetadataResolver } from '../valuation.js';
 
@@ -58,4 +58,16 @@ export class OnChainTokenMetadataResolver implements TokenMetadataResolver {
       return null;
     }
   }
+}
+
+/**
+ * Convenience factory for callers that have an RPC URL and no viem client of
+ * their own — it keeps viem an implementation detail of this package.
+ */
+export function createRpcTokenMetadataResolver(
+  rpcUrl: string,
+  nativeSymbol = 'ETH',
+): OnChainTokenMetadataResolver {
+  const client = createPublicClient({ transport: http(rpcUrl) }) as PublicClient;
+  return new OnChainTokenMetadataResolver(client, nativeSymbol);
 }
