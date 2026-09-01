@@ -13,3 +13,4 @@ export * from './services/escalations.js';
 export * from './services/evaluation.js';
 export * from './services/spend-state.js';
 export * from './services/sweeper.js';
+export * from './services/threat-feed.js';
