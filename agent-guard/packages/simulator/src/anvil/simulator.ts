@@ -22,6 +22,7 @@ import { OnChainTokenMetadataResolver } from './metadata.js';
 import { NullPriceOracle, type PriceOracle } from '../pricing/index.js';
 import { valueApprovals, valueMovements, type TokenMetadataResolver } from '../valuation.js';
 import { incompleteResult, type Simulator } from '../types.js';
+import { Mutex } from '../serialize.js';
 
 export interface AnvilSimulatorOptions {
   /** URL of the Anvil fork, e.g. http://127.0.0.1:8545 */
@@ -48,6 +49,8 @@ export class AnvilSimulator implements Simulator {
   private readonly metadata: TokenMetadataResolver;
   private readonly nativeSymbol: string;
   private readonly defaultGas: bigint;
+  /** snapshot/revert is node-wide, so simulations cannot overlap */
+  private readonly lock = new Mutex();
 
   constructor(private readonly options: AnvilSimulatorOptions) {
     this.client = createAnvilClient(options.rpcUrl);
@@ -60,6 +63,10 @@ export class AnvilSimulator implements Simulator {
   }
 
   async simulate(tx: UnsignedTx): Promise<SimulationResult> {
+    return this.lock.run(() => this.simulateExclusive(tx));
+  }
+
+  private async simulateExclusive(tx: UnsignedTx): Promise<SimulationResult> {
     if (tx.chainId !== this.options.chainId) {
       return incompleteResult(
         `transaction targets chain ${tx.chainId}, this simulator forks chain ${this.options.chainId}`,

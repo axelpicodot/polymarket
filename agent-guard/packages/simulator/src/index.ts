@@ -1,5 +1,6 @@
 export * from './types.js';
 export * from './timeout.js';
+export * from './serialize.js';
 export * from './mock.js';
 export * from './valuation.js';
 export * from './pricing/index.js';

@@ -48,9 +48,13 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
 }
 
 /**
- * Find a real address that currently holds USDC, by looking at who received
- * some in a recent block. Self-discovering so the test does not rot when a
- * hard-coded whale moves its funds.
+ * Find a real address holding USDC, by looking at who received some in a recent
+ * block. Self-discovering, so the test does not rot when a hard-coded whale
+ * moves its funds.
+ *
+ * Queried against the fork rather than upstream: the chain keeps moving after
+ * anvil pins its fork block, and a balance read from a later state would make
+ * the transfer amounts wrong.
  */
 async function findHolder(url: string): Promise<{ holder: Address; balance: bigint }> {
   const head = await rpc<string>(url, 'eth_blockNumber', []);
@@ -78,9 +82,9 @@ describe.skipIf(!enabled)('AnvilSimulator against a Base fork', () => {
   let balance: bigint;
 
   beforeAll(async () => {
-    ({ holder, balance } = await findHolder(FORK_RPC as string));
     anvil = new AnvilProcess({ forkUrl: FORK_RPC as string, port: 8546 });
     await anvil.start();
+    ({ holder, balance } = await findHolder(anvil.rpcUrl));
     simulator = new AnvilSimulator({
       rpcUrl: anvil.rpcUrl,
       chainId: 8453,
@@ -156,6 +160,32 @@ describe.skipIf(!enabled)('AnvilSimulator against a Base fork', () => {
     );
     expect(result.success).toBe(false);
     expect(result.revertReason).toBeTruthy();
+  });
+
+  it('serialises concurrent simulations instead of letting them corrupt each other', async () => {
+    // snapshot/revert is node-wide. Fired together against one fork without a
+    // lock, these would see each other's state and one revert would erase the
+    // other's transaction.
+    const transferTo = (to: Address, amount: bigint) =>
+      simulator.simulate(
+        tx(USDC, encodeFunctionData({ abi: erc20, functionName: 'transfer', args: [to, amount] })),
+      );
+
+    const [a, b, c] = await Promise.all([
+      transferTo(RECIPIENT, balance / 4n),
+      transferTo(SPENDER, balance / 8n),
+      transferTo(RECIPIENT, balance / 16n),
+    ]);
+
+    for (const result of [a, b, c]) {
+      expect(result.success).toBe(true);
+      expect(result.movements).toHaveLength(1);
+    }
+    // Each one saw the same starting balance: none of them observed another's
+    // transfer, and none was rolled back by another's revert.
+    expect(a?.movements[0]?.amount).toBe((balance / 4n).toString());
+    expect(b?.movements[0]?.to).toBe(SPENDER.toLowerCase());
+    expect(c?.movements[0]?.amount).toBe((balance / 16n).toString());
   });
 
   it('refuses a transaction aimed at another chain', async () => {
