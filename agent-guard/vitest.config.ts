@@ -14,6 +14,9 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts'],
     environment: 'node',
+    // API tests share one Postgres database and reset its schema, so files must
+    // not run against it concurrently.
+    fileParallelism: false,
     testTimeout: 60_000,
     hookTimeout: 120_000,
   },

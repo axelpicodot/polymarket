@@ -21,6 +21,12 @@ export const policySchema = z
     version: z.literal(1),
     agent_id: z.string().min(1),
     chain_id: z.number().int().positive(),
+    /**
+     * Additive: binds the policy to one wallet. When set, the guard refuses to
+     * evaluate a transaction sent from any other address. When omitted, the
+     * wallet is pinned on first use.
+     */
+    wallet_address: addressSchema.optional(),
 
     limits: z
       .object({
