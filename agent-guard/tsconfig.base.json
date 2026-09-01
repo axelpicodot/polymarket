@@ -9,6 +9,7 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "exactOptionalPropertyTypes": false,
+    "composite": true,
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
